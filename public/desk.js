@@ -345,7 +345,9 @@
   function evidenceRow(e,grouped=false){
     const row=el("div","evidence-row");row.append(boxIcon(({file:"clip",link:"link",note:"note"})[e.type]||"document","blue"));
     const info=el("div","row-info");const record=byId(e.recordId);
-    if(e.url&&(/^(https?:\/\/|\/api\/files\/)/i).test(e.url)){
+    const fileLink=window.DeskEditor.evidenceFileLink(e,"item-link");
+    if(fileLink)info.append(fileLink);
+    else if(e.url&&(/^(https?:\/\/|\/api\/files\/)/i).test(e.url)){
       const a=el("a","item-link",e.title);a.href=e.url;a.target="_blank";a.rel="noopener noreferrer";info.append(a);
     }else info.append(button("item-link",e.title,()=>open(e.recordId)));
     if(grouped) {

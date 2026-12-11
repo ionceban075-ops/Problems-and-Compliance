@@ -88,6 +88,83 @@
     return a;
   }
 
+  function evidenceFileLink(entry, className = "ed-link") {
+    const filePath = /^\/api\/files\/[A-Za-z0-9_-]{1,128}$/;
+    const preview = entry.type === "link" && filePath.test(entry.previewUrl) ? entry.previewUrl : "";
+    const attachment = Boolean(preview) || (entry.type === "file" && filePath.test(entry.url));
+    const href = preview || urlOf(entry.url, attachment);
+    if (!href) return null;
+    if (!attachment && (entry.type !== "link" || !/\.(?:avif|bmp|gif|jpe?g|png|webp)$/i.test(new URL(href).pathname))) return null;
+    const trigger = n("button", className + " evidence-preview-trigger", entry.title || "Open evidence");
+    trigger.type = "button";
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.addEventListener("click", () => showEvidenceImage(trigger, href, attachment, preview && urlOf(entry.url)));
+    return trigger;
+  }
+
+  async function showEvidenceImage(trigger, href, attachment, sourceUrl) {
+    const viewer = n("dialog", "desk-editor evidence-image-viewer");
+    const header = n("header", "ed-header");
+    const title = n("h2", "", trigger.textContent);
+    title.id = "evidence-preview-" + ++sequence;
+    viewer.setAttribute("aria-labelledby", title.id);
+    const close = button("Close", () => viewer.close(), "soft", "x");
+    header.append(title, close);
+    const stage = n("div", "evidence-image-stage");
+    const message = n("p", "", "Loading image…");
+    message.setAttribute("role", "status");
+    const photo = n("img");
+    photo.alt = trigger.textContent;
+    photo.referrerPolicy = "no-referrer";
+    photo.hidden = true;
+    stage.append(message, photo);
+    const footer = n("footer", "ed-footer");
+    const original = n("a", "ed-link", attachment ? "Download original" : "Open source");
+    original.href = attachment ? href + "?download=1" : href;
+    if (attachment) original.download = "";
+    else { original.target = "_blank"; original.rel = "noopener noreferrer"; }
+    footer.append(original);
+    if (sourceUrl) footer.append(anchor("Open source", sourceUrl, "external"));
+    viewer.append(header, stage, footer);
+    const controller = new AbortController();
+    let objectUrl;
+    viewer.addEventListener("close", () => {
+      controller.abort();
+      photo.removeAttribute("src");
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      viewer.remove();
+      if (trigger.isConnected) trigger.focus({preventScroll:true});
+    }, {once:true});
+    photo.addEventListener("load", () => { message.hidden = true; photo.hidden = false; });
+    photo.addEventListener("error", () => {
+      photo.hidden = true;
+      message.hidden = false;
+      message.textContent = "Image preview unavailable.";
+    });
+    document.body.append(viewer);
+    viewer.showModal();
+    close.focus({preventScroll:true});
+    if (!attachment) { photo.src = href; return; }
+    try {
+      const response = await fetch(href, {mode:"same-origin", redirect:"error", signal:controller.signal});
+      if (!viewer.open) return;
+      if (!response.ok) throw Error("This attachment could not be loaded.");
+      const mime = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) {
+        if (!/^attachment\b/i.test(response.headers.get("Content-Disposition") || "")) throw Error("Image preview unavailable.");
+        original.click();
+        viewer.close();
+        return;
+      }
+      const blob = await response.blob();
+      if (!viewer.open) return;
+      objectUrl = URL.createObjectURL(blob);
+      photo.src = objectUrl;
+    } catch {
+      if (viewer.open) message.textContent = "This attachment could not be loaded.";
+    }
+  }
+
   function dateLabel(value, instant = false) {
     if (!value) return "";
     if (!instant && /^\d{4}-\d\d-\d\d$/.test(value)) {
@@ -286,12 +363,14 @@
       mark.append(icon(entry.type === "file" ? "file" : entry.type === "link" ? "link" : "note"));
       const body = n("div", "ed-ev-body");
       const href = urlOf(entry.url, entry.type === "file");
-      body.append(href ? anchor(entry.title || "Open evidence", href, "external") : n("strong", "", entry.title));
+      body.append(evidenceFileLink(entry) || (href ? anchor(entry.title || "Open evidence", href, "external") : n("strong", "", entry.title)));
       const evLabel = {file:"Attachment",link:"Source link",note:"Internal note"}[entry.type] || "Evidence";
       body.append(n("small", "", [evLabel, dateLabel(entry.createdAt,true)].filter(Boolean).join(" · ")));
       if (entry.details) body.append(n("p", "ed-copy", entry.details));
       if (entry.type === "file" && href.startsWith("/api/files/")) {
         const dl = anchor("Download", href + "?download=1", "download");
+        dl.removeAttribute("target");
+        dl.download = "";
         dl.classList.add("ed-download");
         body.append(dl);
       }
@@ -743,5 +822,5 @@
     if (openPicker) file.click();
   }
 
-  window.DeskEditor = {openRecord, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive};
+  window.DeskEditor = {openRecord, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive, evidenceFileLink};
 })();
