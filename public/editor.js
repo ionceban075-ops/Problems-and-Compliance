@@ -1,0 +1,560 @@
+(() => {
+  "use strict";
+
+  const kinds = {
+    broker: { name: "Broker profile", icon: "building", title: "Company name", status: ["On hold", "In review", "Active", "Closed"], description: "Reason and background", help: "Company status, contacts, and evidence." },
+    compliance: { name: "Compliance item", icon: "shield", title: "Requirement name", status: ["Needs review", "In progress", "Complete", "Not applicable"], description: "Requirement and applicability", help: "A requirement, its status, and supporting records." },
+    task: { name: "Follow-up", icon: "check", title: "Action to take", status: ["Open", "In progress", "Done"], description: "Details", help: "A call, email, or other action to complete." }
+  };
+  const symbols = {
+    building: ["M3 21h18M5 21V5l10-2v18M15 8h4v13M8 8h1m2-1h1M8 12h1m2-1h1M8 16h1m2-1h1"],
+    shield: ["m12 3 8 3.5v5.7c0 4.4-3.4 7.4-8 9.1-4.6-1.7-8-4.7-8-9.1V6.5L12 3Z", "m8.7 12 2.2 2.2 4.5-4.5"],
+    check: ["M9 4h6m-7 1H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 13l2.5 2.5L16 10"],
+    file: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8m-8 4h6"],
+    note: ["M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M10 14l1-4 7-7 3 3-7 7Z"],
+    link: ["M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5m2.2 4.2a4 4 0 0 0-6-.5l-3 3a4 4 0 1 0 5.7 5.7l1.5-1.5"],
+    upload: ["M12 15V3m-5 5 5-5 5 5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"],
+    plus: ["M12 5v14M5 12h14"],
+    x: ["m6 6 12 12M18 6 6 18"],
+    external: ["M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"],
+    clock: ["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2"],
+    folder: ["M3 7V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"],
+    download: ["M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"],
+    edit: ["m15 5 4 4m-14 7 12-12a2 2 0 0 1 3 3L8 19l-5 2Z"]
+  };
+  let modal;
+  let frame;
+  let main;
+  let previousFocus;
+  let locked = false;
+  let sequence = 0;
+  let generation = 0;
+
+  const desk = () => window.Desk;
+  const records = () => desk().state.records || [];
+  const lookup = id => records().find(item => item.id === id);
+  const evidenceFor = id => (desk().state.evidence || []).filter(item => item.recordId === id);
+  const n = (tag, cls, text) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (text !== undefined && text !== null) element.textContent = text;
+    return element;
+  };
+
+  function icon(name, size = 18) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    Object.entries({width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.65, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"}).forEach(([key, value]) => svg.setAttribute(key, String(value)));
+    for (const data of symbols[name] || []) {
+      const path = document.createElementNS(svg.namespaceURI, "path");
+      path.setAttribute("d", data);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  function button(label, action, variant = "soft", glyph = "") {
+    const b = n("button", "ed-button ed-" + variant);
+    b.type = "button";
+    if (glyph) b.append(icon(glyph, 16));
+    b.append(document.createTextNode(label));
+    b.addEventListener("click", action);
+    return b;
+  }
+
+  function urlOf(value, file = false) {
+    if (!value) return "";
+    if (file && /^\/api\/files\/[A-Za-z0-9_-]+$/.test(value)) return value;
+    try {
+      const u = new URL(value);
+      return ["http:", "https:"].includes(u.protocol) ? u.href : "";
+    } catch { return ""; }
+  }
+
+  function anchor(label, target, glyph = "") {
+    const a = n("a", "ed-link");
+    a.href = target;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = label;
+    if (glyph) a.append(icon(glyph, 14));
+    return a;
+  }
+
+  function dateLabel(value, instant = false) {
+    if (!value) return "";
+    if (!instant && /^\d{4}-\d\d-\d\d$/.test(value)) {
+      const [y, m, d] = value.split("-").map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric"});
+    }
+    const date = new Date(value);
+    return Number.isNaN(date.valueOf()) ? value : date.toLocaleDateString("en-US", {month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago"});
+  }
+
+  function makeDialog() {
+    if (modal) return;
+    modal = n("dialog", "desk-editor");
+    modal.setAttribute("aria-labelledby", "desk-editor-title");
+    document.body.append(modal);
+    modal.addEventListener("cancel", event => {
+      if (locked) event.preventDefault();
+    });
+    modal.addEventListener("close", () => {
+      document.documentElement.classList.remove("ed-open");
+      if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+      else {
+        const button = document.querySelector("main button, main a[href], nav button, nav a[href]");
+        button?.focus({preventScroll:true});
+      }
+      previousFocus = null;
+    });
+  }
+
+  function start(type, title, small = false) {
+    makeDialog();
+    if (!modal.open) previousFocus = document.activeElement;
+    generation++;
+    locked = false;
+    modal.classList.toggle("ed-small", small);
+    modal.replaceChildren();
+    frame = n("div", "ed-frame");
+    const header = n("header", "ed-header");
+    const titleBlock = n("div", "ed-heading");
+    if (type) titleBlock.append(n("div", "ed-eyebrow", type));
+    const h = n("h2", "", title);
+    h.id = "desk-editor-title";
+    h.tabIndex = -1;
+    titleBlock.append(h);
+    const close = button("", () => { if (!locked) modal.close(); }, "close", "x");
+    close.setAttribute("aria-label", "Close dialog");
+    header.append(titleBlock, close);
+    main = n("div", "ed-body");
+    frame.append(header, main);
+    modal.append(frame);
+    if (!modal.open) modal.showModal();
+    document.documentElement.classList.add("ed-open");
+    h.focus({preventScroll:true});
+    modal.scrollTop = 0;
+  }
+
+  function foot(...elements) {
+    const footer = n("footer", "ed-footer");
+    footer.append(...elements);
+    frame.append(footer);
+  }
+
+  function section(parent, title, action) {
+    const block = n("section", "ed-section");
+    const heading = n("div", "ed-section-title");
+    heading.append(n("h3", "", title));
+    if (action) heading.append(action);
+    block.append(heading);
+    parent.append(block);
+    return block;
+  }
+
+  function metadata(grid, title, value) {
+    if (!value) return;
+    const item = n("div");
+    const description = n("dd");
+    if (title === "Contact") {
+      const contactPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}\b/gi;
+      let offset = 0;
+      for (const match of value.matchAll(contactPattern)) {
+        description.append(document.createTextNode(value.slice(offset, match.index)));
+        const contactLink = n("a", "ed-link", match[0]);
+        contactLink.href = match[0].includes("@") ? "mailto:" + match[0] : "tel:" + match[0].replace(/[^+0-9]/g, "");
+        description.append(contactLink);
+        offset = match.index + match[0].length;
+      }
+      description.append(document.createTextNode(value.slice(offset)));
+    } else description.textContent = value;
+    item.append(n("dt", "", title), description);
+    grid.append(item);
+  }
+
+  function openRecord(id) {
+    const record = lookup(id);
+    if (!record || !kinds[record.kind]) { desk().notice("This record could not be found."); return; }
+    const kind = kinds[record.kind];
+    start(kind.name, record.title);
+    const tags = n("div", "ed-tags");
+    const statusClass = ["Complete","Done","Active"].includes(record.status) ? " ed-good" : ["On hold","Needs review"].includes(record.status) ? " ed-review" : "";
+    tags.append(n("span", "ed-tag" + statusClass, record.status));
+    if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
+    else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
+    if (record.category) tags.append(n("span", "ed-tag ed-muted-tag", record.category));
+    main.append(tags);
+    const metadataGrid = n("dl", "ed-meta");
+    metadata(metadataGrid, record.kind === "task" ? "Due date" : "Review or due date", dateLabel(record.dueDate));
+    metadata(metadataGrid, "Contact", record.contact);
+    if (metadataGrid.childElementCount) main.append(metadataGrid);
+    if (record.parentId && lookup(record.parentId)) {
+      const parent = lookup(record.parentId);
+      const linked = n("div", "ed-parent");
+      linked.append(n("span", "", "Linked record"), button(parent.title, () => openRecord(parent.id), "text", "folder"));
+      main.append(linked);
+    }
+    if (record.details || record.kind === "broker") {
+      section(main, kind.description).append(n("p", "ed-copy", record.details || "The reason has not been recorded. Call the broker or check your email, then add what you find."));
+    }
+    if (record.nextAction) {
+      const action = n("div", "ed-next");
+      action.append(icon("check", 20));
+      const copy = n("div");
+      copy.append(n("h3", "", "Next action"), n("p", "ed-copy", record.nextAction));
+      action.append(copy);
+      main.append(action);
+    }
+    const sourceUrl = urlOf(record.sourceUrl);
+    if (sourceUrl || record.sourceLabel) {
+      const source = n("div", "ed-source");
+      source.append(n("span", "", "Reference"));
+      source.append(sourceUrl ? anchor(record.sourceLabel || "Open source", sourceUrl, "external") : n("span", "ed-source-label", record.sourceLabel));
+      main.append(source);
+    }
+
+    const items = evidenceFor(id);
+    const proof = section(main, "Evidence & notes", button("Add evidence", () => newEvidence(id), "subtle", "plus"));
+    const hasProof = items.some(item => item.type === "file" || item.type === "link");
+    const needsProof = record.kind === "broker" && ["On hold", "In review"].includes(record.status) && !hasProof;
+    if (needsProof) {
+      const gap = n("div", "ed-proof-gap");
+      gap.append(n("strong", "", "Proof needed"), n("p", "", items.length
+        ? "Only internal notes are on file. Add the broker’s email, decision letter, or screenshot to document the restriction."
+        : "Check your email or call the broker for written confirmation. Attach the reply, decision letter, or screenshot here."));
+      proof.append(gap);
+    } else if (!items.length) proof.append(n("p", "ed-empty", "Add a screenshot, document, source link, or dated note."));
+    for (const entry of [...items].sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
+      const row = n("article", "ed-evidence");
+      const mark = n("span", "ed-ev-icon");
+      mark.append(icon(entry.type === "file" ? "file" : entry.type === "link" ? "link" : "note"));
+      const body = n("div", "ed-ev-body");
+      const href = urlOf(entry.url, entry.type === "file");
+      body.append(href ? anchor(entry.title || "Open evidence", href, "external") : n("strong", "", entry.title));
+      const evLabel = {file:"Attachment",link:"Source link",note:"Internal note"}[entry.type] || "Evidence";
+      body.append(n("small", "", [evLabel, dateLabel(entry.createdAt,true)].filter(Boolean).join(" · ")));
+      if (entry.details) body.append(n("p", "ed-copy", entry.details));
+      if (entry.type === "file" && href.startsWith("/api/files/")) {
+        const dl = anchor("Download", href + "?download=1", "download");
+        dl.classList.add("ed-download");
+        body.append(dl);
+      }
+      row.append(mark, body);
+      proof.append(row);
+    }
+
+    if (record.kind !== "task") {
+      const followups = records().filter(child => child.kind === "task" && child.parentId === id);
+      const tasks = section(main, "Linked follow-ups", button("Add follow-up", () => newRecord("task", {parentId:id}), "subtle", "plus"));
+      if (!followups.length) tasks.append(n("p", "ed-empty", "No follow-ups linked yet."));
+      for (const child of followups) {
+        const card = n("button", "ed-task-row");
+        card.type = "button";
+        const left = n("span", "ed-task-text");
+        left.append(n("strong", "", child.title));
+        if (child.dueDate) left.append(n("small", "", dateLabel(child.dueDate)));
+        card.append(left, n("span", "ed-tag", child.status));
+        card.addEventListener("click", () => openRecord(child.id));
+        tasks.append(card);
+      }
+    }
+    foot(button("Close", () => modal.close()), button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit"));
+  }
+
+  function newMenu() {
+    start("", "New record", true);
+    const options = n("div", "ed-choices");
+    for (const [key, spec] of Object.entries(kinds)) {
+      const choice = n("button", "ed-choice");
+      choice.type = "button";
+      const symbol = n("span", "ed-choice-icon");
+      symbol.append(icon(spec.icon, 22));
+      const group = n("span");
+      group.append(n("strong", "", spec.name), n("small", "", spec.help));
+      choice.append(symbol, group);
+      choice.addEventListener("click", () => newRecord(key));
+      options.append(choice);
+    }
+    main.append(options);
+  }
+
+  function field(form, label, name, value = "", opts = {}) {
+    const wrap = n("div", "ed-field" + (opts.wide ? " ed-full" : ""));
+    const id = "edf-" + ++sequence;
+    const title = n("label", "", label);
+    title.htmlFor = id;
+    let control;
+    if (opts.choices) {
+      control = n("select");
+      for (const choice of opts.choices) {
+        const [key,text] = Array.isArray(choice) ? choice : [choice,choice];
+        const option = n("option", "", text);
+        option.value = key;
+        control.append(option);
+      }
+    } else if (opts.type === "textarea") {
+      control = n("textarea");
+      control.rows = opts.rows || 3;
+    } else {
+      control = n("input");
+      control.type = opts.type || "text";
+    }
+    control.id = id;
+    control.name = name;
+    if (opts.required) control.required = true;
+    if (opts.placeholder) control.placeholder = opts.placeholder;
+    if (opts.maxLength) control.maxLength = opts.maxLength;
+    if (opts.type !== "file") control.value = value || "";
+    if (opts.accept) control.accept = opts.accept;
+    wrap.append(title, control);
+    if (opts.hint) {
+      const hint = n("small", "ed-hint", opts.hint);
+      hint.id = id + "-hint";
+      control.setAttribute("aria-describedby", hint.id);
+      wrap.append(hint);
+    }
+    form.append(wrap);
+    return control;
+  }
+
+  function formSetup() {
+    const form = n("form", "ed-form");
+    form.id = "desk-editor-form-" + ++sequence;
+    const error = n("div", "ed-error");
+    error.setAttribute("role", "alert");
+    error.tabIndex = -1;
+    error.hidden = true;
+    main.append(form, error);
+    return {form,error};
+  }
+
+  function addFooter(form, onCancel, label) {
+    const submit = n("button", "ed-button ed-primary", label);
+    submit.type = "submit";
+    submit.setAttribute("form", form.id);
+    foot(button("Cancel", onCancel), submit);
+    return submit;
+  }
+
+  function showError(error, message, reload) {
+    error.hidden = false;
+    error.replaceChildren(n("p", "", message));
+    if (reload) error.append(button("Load current version", reload, "subtle"));
+    error.focus();
+  }
+
+  async function persist(form, error, submit, req, after) {
+    if (locked) return;
+    locked = true;
+    error.hidden = true;
+    const ticket = generation;
+    const text = submit.textContent;
+    submit.textContent = "Saving…";
+    const activeControls = [...modal.querySelectorAll("button,input,select,textarea")].filter(item => !item.disabled);
+    activeControls.forEach(control => { control.disabled = true; });
+    let result;
+    try {
+      const response = await fetch(req.path, {method: req.method, ...req.options});
+      result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const err = new Error(result.error || "Could not save this change. Try again.");
+        err.status = response.status;
+        throw err;
+      }
+      try { await desk().refresh(); }
+      catch {
+        modal.close();
+        desk().notice("Saved. Reload the workspace to see your update.");
+        return;
+      }
+    } catch (err) {
+      showError(error, err.status === 409 ? "Someone updated this record. Copy any edits you want to keep, then load the current version." : (err.message === "Failed to fetch" ? "Could not reach the workspace. Check your connection and try again." : err.message), err.status === 409 && req.reload ? req.reload : null);
+      return;
+    } finally {
+      if (generation === ticket) {
+        locked = false;
+        submit.textContent = text;
+        activeControls.forEach(control => { control.disabled = false; });
+      }
+    }
+    if (generation === ticket) after(result);
+  }
+
+  function recordForm(kind, defaults, editing) {
+    const spec = kinds[kind];
+    if (!spec) return;
+    start("", (editing ? "Edit " : "New ") + spec.name.toLowerCase());
+    const {form,error} = formSetup();
+    const fields = n("div", "ed-fields");
+    form.append(fields);
+    field(fields, spec.title, "title", defaults.title, {required:true,wide:true,maxLength:240, placeholder:kind === "broker" ? "Broker company name" : kind === "task" ? "e.g. Call the carrier relations team" : "e.g. Confirm annual registration"});
+    field(fields, "Status", "status", defaults.status || spec.status[0], {choices:spec.status});
+    field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:["High","Normal","Low"]});
+    field(fields, "Category", "category", defaults.category, {placeholder:kind === "compliance" ? "e.g. Operating authority" : kind === "task" ? "e.g. Phone call" : "e.g. Auto transport"});
+    field(fields, kind === "task" ? "Due date" : "Review or due date", "dueDate", defaults.dueDate, {type:"date"});
+    field(fields, spec.description, "details", defaults.details, {type:"textarea",wide:true});
+    field(fields, "Next action", "nextAction", defaults.nextAction, {type:"textarea",wide:true,rows:2});
+    field(fields, "Contact name, phone, or email", "contact", defaults.contact, {wide:true});
+    if (kind === "task") {
+      const choices = [["","Standalone follow-up"], ...records().filter(i => i.kind !== "task").sort((a,b) => a.title.localeCompare(b.title)).map(i => [i.id,i.title])];
+      field(fields, "Linked record", "parentId", defaults.parentId, {choices,wide:true});
+    }
+    const ref = n("details", "ed-more");
+    if (defaults.sourceLabel || defaults.sourceUrl) ref.open = true;
+    ref.append(n("summary", "", "Reference link"));
+    const group = n("div", "ed-fields");
+    field(group, "Reference label", "sourceLabel", defaults.sourceLabel, {wide:true});
+    field(group, "Reference URL", "sourceUrl", defaults.sourceUrl, {type:"url",wide:true,placeholder:"https://"});
+    ref.append(group);
+    form.append(ref);
+    const cancel = () => editing ? openRecord(defaults.id) : defaults.parentId ? openRecord(defaults.parentId) : modal.close();
+    const submit = addFooter(form, cancel, editing ? "Save changes" : "Create record");
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (locked) return;
+      const values = Object.fromEntries(new FormData(form).entries());
+      Object.keys(values).forEach(key => { values[key] = String(values[key]).trim(); });
+      if (!values.title) { showError(error, "Enter a name for this record."); return; }
+      if (values.sourceUrl && !urlOf(values.sourceUrl)) { showError(error, "Enter a full reference URL beginning with https:// or http://."); return; }
+      const payload = {...values, kind, parentId:values.parentId || "", ...(editing ? {version:defaults.version} : {})};
+      persist(form,error,submit,{
+        path:editing ? "/api/records/" + encodeURIComponent(defaults.id) : "/api/records",
+        method:editing ? "PUT" : "POST",
+        options:{headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)},
+        reload:async () => {
+          try {
+            await desk().refresh();
+            const current = lookup(defaults.id);
+            if (!current) { modal.close(); desk().notice("This record is no longer available."); return; }
+            recordForm(kind,current,true);
+          } catch { showError(error, "Could not load the current version. Try again."); }
+        }
+      }, result => {
+        desk().notice(editing ? "Changes saved." : spec.name + " created.");
+        const id = result.record?.id || defaults.id;
+        if (id && lookup(id)) openRecord(id);
+        else modal.close();
+      });
+    });
+  }
+
+  function newRecord(kind, defaults = {}) {
+    recordForm(kind, defaults, false);
+  }
+
+  function chooseEvidenceRecord() {
+    start("", "Add evidence", true);
+    if (!records().length) {
+      main.append(n("p", "ed-copy", "Create a broker profile, compliance item, or follow-up to attach evidence to it."));
+      foot(button("Cancel", () => modal.close()), button("Create record", newMenu, "primary", "plus"));
+      return;
+    }
+    const {form} = formSetup();
+    const fields = n("div", "ed-fields");
+    form.append(fields);
+    const selector = field(fields, "Choose a record", "recordId", "", {
+      wide: true, required: true, choices: [["", "Select a record"]]
+    });
+    for (const [kind, label] of [["broker","Broker profiles"],["compliance","Compliance items"],["task","Follow-ups"]]) {
+      const subset = records().filter(record => record.kind === kind).sort((a,b) => a.title.localeCompare(b.title));
+      if (!subset.length) continue;
+      const group = n("optgroup");
+      group.label = label;
+      for (const record of subset) {
+        const option = n("option", "", record.title);
+        option.value = record.id;
+        group.append(option);
+      }
+      selector.append(group);
+    }
+    addFooter(form, () => modal.close(), "Continue");
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (selector.value) newEvidence(selector.value);
+    });
+  }
+
+  function newEvidence(recordId) {
+    if (!recordId) { chooseEvidenceRecord(); return; }
+    const record = lookup(recordId);
+    if (!record) { desk().notice("Open a record to add evidence."); return; }
+    start(record.title, "Add evidence", true);
+    const {form,error} = formSetup();
+    const types = n("fieldset", "ed-types");
+    types.append(n("legend", "ed-field-legend", "Evidence type"));
+    const switcher = n("div", "ed-type-choices");
+    const fields = n("div", "ed-fields");
+    let current = "file";
+    const dynamic = n("div", "ed-fields");
+    const detailGroup = n("div", "ed-fields");
+    const radios = [];
+    const help = n("p", "ed-type-help");
+    const title = field(fields,"Title","title","",{wide:true,maxLength:300,placeholder:"e.g. Carrier relations response"});
+    const details = field(detailGroup,"Notes","details","",{type:"textarea",wide:true,rows:3});
+    let selectedFile;
+    const file = field(dynamic, "Screenshot or document", "file", "", {type:"file",wide:true,hint:"Up to 15 MB per file."});
+    const fileWrap = file.parentElement;
+    const url = field(dynamic, "Evidence URL", "url", "", {type:"url",wide:true,placeholder:"https://"});
+    const urlWrap = url.parentElement;
+    file.addEventListener("change", () => {
+      const old = selectedFile;
+      selectedFile = file.files[0];
+      if (!title.value || (old && title.value === old.name)) title.value = selectedFile?.name || "";
+    });
+    function pick(type) {
+      current = type;
+      fileWrap.hidden = type !== "file";
+      file.required = type === "file";
+      file.disabled = type !== "file";
+      urlWrap.hidden = type !== "link";
+      url.disabled = type !== "link";
+      url.required = type === "link";
+      title.required = type !== "file";
+      details.required = type === "note";
+      help.textContent = {file:"Attach the original email, screenshot, or document.",link:"Save a link to a broker email, thread, or other supporting record.",note:"Record who you spoke with, when, and what they confirmed."}[type];
+      detailGroup.querySelector("label").textContent = type === "note" ? "Call or internal note" : "Notes";
+      radios.forEach(([key, radio]) => { radio.checked = key === type; });
+    }
+    for (const [key,label,glyph] of [["file","File","upload"],["link","Link","link"],["note","Note","note"]]) {
+      const labelEl = n("label", "ed-type");
+      const radio = n("input");
+      radio.type = "radio";
+      radio.name = "evidenceKind";
+      radio.value = key;
+      const txt = n("span");
+      txt.append(icon(glyph,16),document.createTextNode(label));
+      labelEl.append(radio,txt);
+      radios.push([key,radio]);
+      radio.addEventListener("change", () => { if (radio.checked) pick(key); });
+      switcher.append(labelEl);
+    }
+    types.append(switcher,help);
+    form.append(types,fields,dynamic,detailGroup);
+    pick("file");
+    const submit = addFooter(form, () => openRecord(recordId), "Save evidence");
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (locked) return;
+      const name = title.value.trim() || (current === "file" ? selectedFile?.name : "");
+      if (!name) { showError(error,"Enter an evidence title."); return; }
+      let options;
+      if (current === "file") {
+        if (!selectedFile || !selectedFile.size) { showError(error,"Choose a nonempty file first."); return; }
+        if (selectedFile.size > 15 * 1024 * 1024) { showError(error,"Choose a file smaller than 15 MB."); return; }
+        const data = new FormData();
+        Object.entries({recordId,title:name,details:details.value.trim(),file:selectedFile}).forEach(([k,v]) => data.set(k,v));
+        options = {body:data};
+      } else {
+        if (current === "link" && !urlOf(url.value.trim())) { showError(error,"Enter a full evidence URL beginning with https:// or http://."); return; }
+        if (current === "note" && !details.value.trim()) { showError(error,"Enter the note you want to save."); return; }
+        options = {headers:{"Content-Type":"application/json"},body:JSON.stringify({recordId,title:name,type:current,url:current === "link" ? url.value.trim() : "",details:details.value.trim()})};
+      }
+      persist(form,error,submit,{path:"/api/evidence",method:"POST",options},() => {
+        desk().notice("Evidence added.");
+        openRecord(recordId);
+      });
+    });
+  }
+
+  window.DeskEditor = {openRecord, newRecord, newEvidence, newMenu};
+})();
