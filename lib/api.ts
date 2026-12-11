@@ -255,7 +255,7 @@ async function saveEvidence(request: Request, env: WorkspaceEnv) {
   const record = await fetchRecord(env.DB, recordId);
   if (record.kind === "task" && record.archivedAt) throw new InputError("Restore the follow-up before adding evidence.", 409);
   const objectKey = file ? "evidence/" + id : null;
-  if (file && objectKey) await env.BUCKET.put(objectKey, file);
+  if (file && objectKey) await env.BUCKET.put(objectKey, await file.arrayBuffer());
   try {
     const inserted = await env.DB.prepare(
       `INSERT INTO evidence (${evidenceColumns}, objectKey, filename)
