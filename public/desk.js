@@ -31,7 +31,7 @@
   function labelIc(cls,name,label) {const s=el("span",cls);s.append(icon(name),el("span","",label));return s;}
   function boxIcon(name, color) {const s=el("span","icon-box "+color);s.append(icon(name));return s;}
   function note(msg) {toast.textContent=msg;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,4200);}
-  window.Desk={state,refresh,notice:note};
+  window.Desk={state,refresh,notice:note,openBrokerPage};
   async function refresh() {
     const seq=++requestSequence;
     try {
@@ -47,8 +47,36 @@
       throw e;
     }
   }
-  const current=()=>{let [key,query]=(location.hash.slice(1)||"overview").split("?");return {view:(views[key]||key==="search")?key:"overview",param:new URLSearchParams(query||"")};};
-  const go=(view,params={})=>{const p=new URLSearchParams(Object.entries(params).filter(([,v])=>v));location.hash=view+(p.size?"?"+p:"");closeNav();};
+  function brokerUrl(id) {
+    return "/?broker=" + encodeURIComponent(id);
+  }
+  function brokerLink(record, className) {
+    const link = el("a", className);
+    link.href = brokerUrl(record.id);
+    return link;
+  }
+  function openBrokerPage(id) {
+    const url = brokerUrl(id);
+    if (new URLSearchParams(location.search).get("broker") === id) {
+      if (location.pathname + location.search + location.hash !== url) history.replaceState(null, "", url);
+      render();
+      return;
+    }
+    location.assign(url);
+  }
+  function current() {
+    const page = new URLSearchParams(location.search);
+    if (page.has("broker")) return {view:"broker", param:page};
+    const [key,query]=(location.hash.slice(1)||"overview").split("?");
+    return {view:(views[key]||key==="search")?key:"overview",param:new URLSearchParams(query||"")};
+  }
+  function go(view, params={}) {
+    const p=new URLSearchParams(Object.entries(params).filter(([,v])=>v));
+    const hash=view+(p.size?"?"+p:"");
+    closeNav();
+    if (current().view === "broker") location.assign("/#" + hash);
+    else location.hash = hash;
+  }
   const byId=id=>state.records.find(r=>r.id===id);
   const records=kind=>state.records.filter(r=>r.kind===kind);
   const proofList=id=>state.evidence.filter(e=>e.recordId===id);
@@ -68,7 +96,7 @@
     m.classList.add("custom");m.textContent=initials;return m;
   }
   const nav=el("aside","rail");nav.setAttribute("aria-label","Workspace navigation");
-  const brand=el("a","brand");brand.href="#overview";brand.setAttribute("aria-label","Fils Auto Shipping overview");
+  const brand=el("a","brand");brand.href="/#overview";brand.setAttribute("aria-label","Fils Auto Shipping overview");
   const logo=el("img","brand-art");logo.src="/favicon.svg";logo.alt="";
   const brandText=el("span","brand-type");brandText.append(el("b","","FILS"),el("span","","AUTO SHIPPING"));brand.append(logo,brandText);
   nav.append(brand,el("p","nav-caption","WORKSPACE"));
@@ -85,7 +113,11 @@
   const top=el("header","topbar");
   const crumbs=el("div","crumbs");const mobile=actionIcon("mobile-nav","Open navigation",()=>{menuOpen=true;nav.classList.add("visible");scrim.hidden=false;mobile.setAttribute("aria-expanded","true");},"menu");
   mobile.setAttribute("aria-expanded","false");
-  const currentLabel=el("strong","","Overview");crumbs.append(mobile,icon("home"),el("span","workspace-crumb","Workspace"),el("span","slash","/"),currentLabel);
+  const currentLabel=el("strong","","Overview");
+  const brokerCrumb=el("a","broker-crumb","Broker portfolios");
+  brokerCrumb.href="/#brokers";
+  const brokerSlash=el("span","slash","/");
+  crumbs.append(mobile,icon("home"),el("span","workspace-crumb","Workspace"),el("span","slash","/"),brokerCrumb,brokerSlash,currentLabel);
   const control=el("div","top-actions");const searchForm=el("form","workspace-search");searchForm.setAttribute("role","search");
   const search=el("input","");search.type="search";search.placeholder="Search workspace";search.setAttribute("aria-label","Search workspace");
   searchForm.append(icon("search"),search,el("kbd","","/"));searchForm.onsubmit=e=>{e.preventDefault();if(search.value.trim())go("search",{q:search.value.trim()});};
@@ -154,9 +186,19 @@
     return schedule;
   }
   function brokerRow(r, followUp){
-    const b=el("button","broker-row");b.onclick=()=>open(r.id);const info=el("span","row-info");info.append(el("strong","",r.title),labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?"Proof on file":needsProof(r)?"Proof needed":"No proof attached"));
+    const b=brokerLink(r,"broker-row");const info=el("span","row-info");info.append(el("strong","",r.title),labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?"Proof on file":needsProof(r)?"Proof needed":"No proof attached"));
     info.append(brokerSchedule(r, followUp));
     b.append(brokerMark(r),info,badge(r.status,tone(r.status)));return b;
+  }
+  function requirementCard(record) {
+    const card = el("button", "result-row");
+    card.type = "button";
+    card.onclick = () => open(record.id);
+    const info = el("span", "row-info");
+    const date = record.dueDate ? "Due " + due(record) : "Unscheduled";
+    info.append(el("strong", "", record.title), el("span", "meta", (record.category || "General") + " · " + date));
+    card.append(info, badge(record.status, tone(record.status)));
+    return card;
   }
   function registerTable(list){
     if(!list.length)return noRows("No compliance items match this view.");
@@ -168,7 +210,7 @@
       row.onclick=e=>{if(!e.target.closest("button"))open(r.id);};body.append(row);
     }tab.append(body);wrap.append(tab);return wrap;
   }
-  const sortedComp=()=>records("compliance").sort((a,b)=> {
+  const sortedComp=(archived=false)=>records("compliance").filter(r=>Boolean(r.archivedAt)===archived).sort((a,b)=> {
     const priority = {High:0, Normal:1, Low:2};
     return (priority[a.priority]-priority[b.priority]) ||
       (a.dueDate||"9999").localeCompare(b.dueDate||"9999") || a.title.localeCompare(b.title);
@@ -177,7 +219,8 @@
     const hero=el("section","hero");const text=el("div","hero-copy");
     const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/Chicago"}).format(new Date());
     text.append(labelIc("hero-date","calendar",date),el("h1","","Compliance overview"),el("p","","Your filings, broker holds, and next steps in one place."));hero.append(text);content.append(hero);
-    const tasks=records("task").filter(r=>r.status!=="Done").sort(taskSort);
+    const allTasks=records("task").sort(taskSort);
+    const tasks=allTasks.filter(r=>r.status!=="Done");
     const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();const gaps=brokers.filter(needsProof);
     const grid=el("div","metrics");
     grid.append(statsCard("Open follow-ups",tasks.length,tasks.filter(isUrgent).length+" high priority","task","orange",()=>go("tasks",{f:"open"})),
@@ -185,11 +228,13 @@
       statsCard("Broker portfolios",brokers.length,brokers.filter(r=>r.status==="On hold").length+" on hold","broker","violet",()=>go("brokers")),
       statsCard("Missing proof",gaps.length,gaps.length===1?"Broker needs evidence":"Brokers need evidence","files","gold",()=>go("brokers",{f:"missing"})));
     content.append(grid);
+    const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
+    taskPanel.append(window.DeskBoard.render(allTasks, taskRow, "Overview follow-ups"));
+    content.append(taskPanel);
     const split=el("div","split");
-    const taskPanel=panel("Priority follow-ups","View all",()=>go("tasks",{f:"open"}));const topTasks=tasks.slice(0,4);topTasks.forEach(r=>taskPanel.append(taskRow(r)));if(!topTasks.length)taskPanel.append(noRows("No open follow-ups."));
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
-    split.append(taskPanel,brokerPanel);content.append(split);
-    const reg=panel("Compliance register","View all",()=>go("compliance"));reg.append(registerTable(comps.slice(0,4)));content.append(reg);
+    const reg=panel("Compliance register","View all",()=>go("compliance"));reg.append(registerTable(comps.slice(0,4)));
+    split.append(brokerPanel,reg);content.append(split);
   }
   function pageTitle(name,intro,action,fn,ic="plus"){
     const row=el("div","page-title");const t=el("div","");t.append(el("h1","",name),el("p","",intro));row.append(t);if(action)row.append(button("secondary-btn",action,fn,ic));content.append(row);
@@ -204,68 +249,136 @@
     if(view==="brokers"){
       pageTitle("Broker portfolios","Account status, restriction reasons, and supporting evidence.","Add broker",()=>newRecord("broker"));
       content.append(filterbar(view,[["all","All brokers"],["hold","On hold"],["missing","Missing proof"],["active","Active"]],f));
-      let list=records("broker").filter(r=>f==="hold"?r.status==="On hold":f==="missing"?needsProof(r):f==="active"?r.status==="Active":true).sort((a,b)=>a.title.localeCompare(b.title));
-      const grid=el("div","broker-grid");
+      const list=records("broker").filter(r=>f==="hold"?r.status==="On hold":f==="missing"?needsProof(r):f==="active"?r.status==="Active":true).sort((a,b)=>a.title.localeCompare(b.title));
       const nextDates=nextBrokerFollowUps();
-      list.forEach(r=>{
-        const box=el("article","broker-card");const rc=el("div","broker-card-top");rc.append(brokerMark(r),badge(r.status,tone(r.status)));
-        const title=button("card-title",r.title,()=>open(r.id));const d=el("p","case-excerpt",r.details.split("\n")[0]||"Add the reason and next action in this portfolio.");
-        const bottom=el("div","card-foot");bottom.append(labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?proofList(r.id).length+" evidence items":needsProof(r)?"Proof needed":"No proof attached"),button("text-btn","Open file",()=>open(r.id)));
-        box.append(rc,title,d,brokerSchedule(r,nextDates.get(r.id)),bottom);grid.append(box);
-      });content.append(list.length?grid:noRows("No brokers match this view."));return;
+      const board=window.DeskBoard.render(list,r=>{
+        const box=brokerLink(r,"broker-card");const rc=el("div","broker-card-top");rc.append(brokerMark(r),badge(r.status,tone(r.status)));
+        const title=el("h2","card-title",r.title);const d=el("p","case-excerpt",r.details.split("\n")[0]||"Add the reason and next action in this portfolio.");
+        const bottom=el("div","card-foot");bottom.append(labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?proofList(r.id).length+" evidence items":needsProof(r)?"Proof needed":"No proof attached"),el("span","text-btn","Open portfolio"));
+        box.append(rc,title,d,brokerSchedule(r,nextDates.get(r.id)),bottom);
+        return box;
+      }, "Broker portfolios");
+      content.append(board);return;
     }
     if(view==="tasks"){
       pageTitle("Follow-ups","Calls, email checks, and filing actions for the team.","Add follow-up",()=>newRecord("task"));
       content.append(filterbar(view,[["all","All follow-ups"],["open","Open"],["high","High priority"],["done","Done"]],f));
       const tasks=records("task").filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
-      const box=panel("Follow-up list");tasks.forEach(r=>box.append(taskRow(r)));if(!tasks.length)box.append(noRows("No follow-ups match this view."));content.append(box);return;
+      content.append(window.DeskBoard.render(tasks, taskRow, "Follow-ups"));return;
     }
     if(view==="compliance"){
       pageTitle("Compliance register","Carrier and brokerage requirements, filing evidence, and due dates.","Add requirement",()=>newRecord("compliance"));
-      content.append(filterbar(view,[["all","All items"],["urgent","High priority"],["due","Due within 30 days"],["review","Needs review"],["progress","In progress"],["complete","Complete"]],f));
+      content.append(filterbar(view,[["all","All items"],["urgent","High priority"],["due","Due within 30 days"],["review","Needs review"],["progress","In progress"],["complete","Complete"],["archived","Archived"]],f));
       const statusMap={review:"Needs review",progress:"In progress",complete:"Complete"};const today=todayInFL();
       const end=new Date(today+"T12:00:00Z");end.setUTCDate(end.getUTCDate()+30);
       const horizon=end.toISOString().slice(0,10);
-      const filtered=sortedComp().filter(r=>{
+      const archived=f==="archived";
+      const filtered=sortedComp(archived).filter(r=>{
         if(f==="urgent"||f==="due"){
           if(["Complete","Not applicable"].includes(r.status))return false;
           return f==="urgent"?isUrgent(r):r.dueDate&&r.dueDate<=horizon;
         }
         return !statusMap[f]||r.status===statusMap[f];
       });if(f==="due")filtered.sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
-      const box=el("section","panel");box.append(registerTable(filtered));content.append(box);return;
+      const ids=filtered.map(r=>r.id);
+      const canManage=ids.length>0&&(f==="all"||archived);
+      const box=canManage
+        ? panel(ids.length+(ids.length===1?" requirement":" requirements"),archived?"Restore all":"Archive all",()=>window.DeskEditor.confirmComplianceArchive(ids,!archived))
+        : el("section","panel");
+      if(archived)box.append(ids.length ? registerTable(filtered) : noRows("No archived requirements."));
+      else {
+        if(f==="all"&&!ids.length)box.append(noRows("Your compliance register is empty."));
+        box.append(window.DeskBoard.render(filtered, requirementCard, "Compliance requirements"));
+      }
+      content.append(box);return;
     }
     if(view==="evidence"){
       pageTitle("Evidence library","Screenshots, correspondence, documents, and call notes linked to each record.","Add evidence",()=>window.DeskEditor.newEvidence(""));
       content.append(filterbar(view,[["all","All evidence"],["file","Files"],["link","Links"],["note","Notes"]],f));
       const matches=state.evidence.filter(e=>f==="all"||e.type===f).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)||a.title.localeCompare(b.title));
-      const box=panel("Saved evidence");for(const e of matches)box.append(evidenceRow(e));if(!matches.length)box.append(noRows("No evidence matches this view."));content.append(box);
+      const groups = new Map();
+      const past = [];
+      const available = new Map(state.records.map(record => [record.id, record]));
+      for (const evidence of matches) {
+        const record = available.get(evidence.recordId);
+        if (!record || record.archivedAt) {
+          past.push(evidence);
+          continue;
+        }
+        if (!groups.has(record)) groups.set(record, []);
+        groups.get(record).push(evidence);
+      }
+      const active = panel("Linked case progress");
+      active.append(el("p", "evidence-board-hint", "Move a case to update its work stage. Its files and notes stay with it."));
+      active.append(window.DeskBoard.render([...groups.keys()], record => {
+        const card = el("div", "evidence-case");
+        const title = record.kind === "broker" ? brokerLink(record, "item-link") : button("item-link", record.title, () => open(record.id));
+        if (record.kind === "broker") title.textContent = record.title;
+        card.append(title);
+        for (const evidence of groups.get(record)) card.append(evidenceRow(evidence, true));
+        return card;
+      }, "Linked case progress"));
+      content.append(active);
+      if (past.length) {
+        const history = panel("Evidence from archived or unavailable records");
+        for (const evidence of past) history.append(evidenceRow(evidence));
+        content.append(history);
+      }
     }
   }
-  function evidenceRow(e){
+  function evidenceRow(e,grouped=false){
     const row=el("div","evidence-row");row.append(boxIcon(({file:"clip",link:"link",note:"note"})[e.type]||"document","blue"));
     const info=el("div","row-info");const record=byId(e.recordId);
     if(e.url&&(/^(https?:\/\/|\/api\/files\/)/i).test(e.url)){
       const a=el("a","item-link",e.title);a.href=e.url;a.target="_blank";a.rel="noopener noreferrer";info.append(a);
     }else info.append(button("item-link",e.title,()=>open(e.recordId)));
-    info.append(el("span","meta",record?.title||"Associated record"));row.append(info,button("text-btn","View record",()=>open(e.recordId)));return row;
+    if(grouped) {
+      info.append(el("span","meta",({file:"File",link:"Link",note:"Note"})[e.type]||"Attachment"));
+      row.append(info);
+    }else{
+      info.append(el("span","meta",record?.title||"Associated record"));row.append(info,button("text-btn","View record",()=>open(e.recordId)));
+    }
+    return row;
   }
   function searchView(p){
     const q=(p.get("q")||"").trim(); search.value=q;pageTitle("Search results",q?'Results for “'+q+'”':"Enter a word or broker name in the search field.");
     const match=(...values)=>q&&values.some(v=>String(v||"").toLowerCase().includes(q.toLowerCase()));
-    const found=state.records.filter(r=>match(r.title,r.category,r.details,r.status,r.nextAction,r.contact));const evidence=state.evidence.filter(e=>match(e.title,e.details));
-    const box=panel("Matching records");for(const r of found){
-      const b=el("button","result-row");b.onclick=()=>open(r.id);const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",kinds[r.kind]+" · "+r.status));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);box.append(b);
-    }if(!found.length)box.append(noRows("No matching records."));content.append(box);
+    const found=state.records.filter(r=>!(r.kind==="compliance"&&r.archivedAt)&&match(r.title,r.category,r.details,r.status,r.nextAction,r.contact));const evidence=state.evidence.filter(e=>match(e.title,e.details));
+    const box=panel("Matching records");
+    if(!found.length)box.append(noRows("No matching records."));
+    box.append(window.DeskBoard.render(found,r=>{
+      const b=r.kind==="broker"?brokerLink(r,"result-row"):el("button","result-row");
+      if(r.kind!=="broker")b.onclick=()=>open(r.id);
+      const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",kinds[r.kind]+" · "+r.status));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);return b;
+    }, "Search results"));
+    content.append(box);
     if(evidence.length){const box=panel("Matching evidence");evidence.forEach(e=>box.append(evidenceRow(e)));content.append(box);}
   }
   function render(){
-    const {view,param}=current();currentLabel.textContent=views[view]?.[0]||"Search";if(view!=="search")search.value="";
-    Object.entries(navButtons).forEach(([k,b])=>{b.classList.toggle("active",k===view);if(k===view)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});
+    const {view,param}=current();
+    const isBrokerPage=view==="broker";
+    const record=isBrokerPage?byId(param.get("broker")):null;
+    const broker=record?.kind==="broker"?record:null;
+    const label=isBrokerPage?(broker?.title||(loaded?"Portfolio unavailable":"Broker portfolio")):(views[view]?.[0]||"Search");
+    brokerCrumb.hidden=brokerSlash.hidden=!isBrokerPage;
+    currentLabel.textContent=label;
+    currentLabel.title=label;
+    document.title=label+" | Fils Compliance Desk";
+    if(view!=="search")search.value="";
+    const section=isBrokerPage?"brokers":view;
+    Object.entries(navButtons).forEach(([k,b])=>{b.classList.toggle("active",k===section);if(k===section)b.setAttribute("aria-current",isBrokerPage?"location":"page");else b.removeAttribute("aria-current");});
     content.replaceChildren();
     if(!loaded){const b=el("section","load-state");b.append(el("h1","",loadError?"Workspace unavailable":"Compliance desk"),el("p","",loadError||"Loading your records…"));if(loadError)b.append(button("secondary-btn","Try again",()=>refresh().catch(()=>{}),"refresh"));content.append(b);return;}
-    if(view==="overview")dashboard();else if(view==="search")searchView(param);else listView(view,param);
-    document.title=(views[view]?.[0]||"Search")+" | Fils Compliance Desk";
+    if(isBrokerPage){
+      if(broker)window.DeskEditor.renderBrokerPage(content,broker,nextBrokerFollowUps().get(broker.id));
+      else {
+        const message=el("section","load-state");
+        const back=el("a","secondary-btn","Back to broker portfolios");
+        back.href="/#brokers";
+        message.append(el("h1","","Portfolio unavailable"),el("p","","This link does not match a broker in your workspace."),back);
+        content.append(message);
+      }
+    }else if(view==="overview")dashboard();else if(view==="search")searchView(param);else listView(view,param);
   }
   addEventListener("hashchange",()=>{render();window.scrollTo(0,0);});
   document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&loaded&&!document.querySelector("dialog[open]"))refresh().catch(()=>{});});

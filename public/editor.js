@@ -32,6 +32,7 @@
 
   const desk = () => window.Desk;
   const records = () => desk().state.records || [];
+  const isArchived = record => record.kind === "compliance" && Boolean(record.archivedAt);
   const lookup = id => records().find(item => item.id === id);
   const evidenceFor = id => (desk().state.evidence || []).filter(item => item.recordId === id);
   const n = (tag, cls, text) => {
@@ -145,7 +146,7 @@
   function section(parent, title, action) {
     const block = n("section", "ed-section");
     const heading = n("div", "ed-section-title");
-    heading.append(n("h3", "", title));
+    heading.append(n(parent.classList.contains("broker-profile-body") ? "h2" : "h3", "", title));
     if (action) heading.append(action);
     block.append(heading);
     parent.append(block);
@@ -175,19 +176,55 @@
   function openRecord(id) {
     const record = lookup(id);
     if (!record || !kinds[record.kind]) { desk().notice("This record could not be found."); return; }
-    const kind = kinds[record.kind];
-    start(kind.name, record.title);
+    if (record.kind === "broker") {
+      if (modal?.open) modal.close();
+      desk().openBrokerPage(id);
+      return;
+    }
+    start(kinds[record.kind].name, record.title);
+    renderRecordDetails(main, record);
+    const action = isArchived(record)
+      ? button("Restore requirement", () => confirmComplianceArchive([id], false), "primary")
+      : button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit");
+    foot(button("Close", () => modal.close()), action);
+  }
+
+  function renderBrokerPage(container, record, nextFollowUp) {
+    if (!record || record.kind !== "broker") return;
+    const page = n("article", "desk-editor broker-profile-page");
+    const back = n("a", "broker-return", "Back to broker portfolios");
+    back.href = "/#brokers";
+    const header = n("header", "page-title broker-profile-title");
+    const heading = n("h1", "", record.title);
+    header.append(heading, button("Edit record", () => recordForm("broker", record, true), "primary", "edit"));
+    const body = n("div", "broker-profile-body");
+    renderRecordDetails(body, record, nextFollowUp);
+    page.append(back, header, body);
+    container.replaceChildren(page);
+  }
+
+  function renderRecordDetails(main, record, nextFollowUp) {
+    const {id, kind} = record;
+    const broker = kind === "broker";
     const tags = n("div", "ed-tags");
     const statusClass = ["Complete","Done","Active"].includes(record.status) ? " ed-good" : ["On hold","Needs review"].includes(record.status) ? " ed-review" : "";
     tags.append(n("span", "ed-tag" + statusClass, record.status));
+    if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", "Archived"));
     if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
     if (record.category) tags.append(n("span", "ed-tag ed-muted-tag", record.category));
     main.append(tags);
     const metadataGrid = n("dl", "ed-meta");
-    metadata(metadataGrid, record.kind === "task" ? "Due date" : "Review or due date", dateLabel(record.dueDate));
-    metadata(metadataGrid, "Contact", record.contact);
+    if (broker) {
+      metadata(metadataGrid, "Next follow-up", dateLabel(nextFollowUp?.dueDate) || "No follow-up scheduled");
+      metadata(metadataGrid, "Review date", dateLabel(record.dueDate) || "No review scheduled");
+      metadata(metadataGrid, "Contact", record.contact || "No contact recorded");
+    } else {
+      metadata(metadataGrid, kind === "task" ? "Due date" : "Review or due date", dateLabel(record.dueDate));
+      metadata(metadataGrid, "Contact", record.contact);
+    }
     if (metadataGrid.childElementCount) main.append(metadataGrid);
+    if (broker) renderFollowUps(main, record);
     if (record.parentId && lookup(record.parentId)) {
       const parent = lookup(record.parentId);
       const linked = n("div", "ed-parent");
@@ -195,13 +232,13 @@
       main.append(linked);
     }
     if (record.details || record.kind === "broker") {
-      section(main, kind.description).append(n("p", "ed-copy", record.details || "The reason has not been recorded. Call the broker or check your email, then add what you find."));
+      section(main, kinds[kind].description).append(n("p", "ed-copy", record.details || "The reason has not been recorded. Call the broker or check your email, then add what you find."));
     }
-    if (record.nextAction) {
+    if (record.nextAction || broker) {
       const action = n("div", "ed-next");
       action.append(icon("check", 20));
       const copy = n("div");
-      copy.append(n("h3", "", "Next action"), n("p", "ed-copy", record.nextAction));
+      copy.append(n(broker ? "h2" : "h3", "", "Next action"), n("p", "ed-copy", record.nextAction || "No next action recorded."));
       action.append(copy);
       main.append(action);
     }
@@ -214,7 +251,8 @@
     }
 
     const items = evidenceFor(id);
-    const proof = section(main, "Evidence & notes", button("Add evidence", () => newEvidence(id), "subtle", "plus"));
+    const proof = section(main, "Evidence & notes", !isArchived(record) && button("Add evidence", () => newEvidence(id), "subtle", "plus"));
+    if (broker) proof.classList.add("broker-evidence");
     const hasProof = items.some(item => item.type === "file" || item.type === "link");
     const needsProof = record.kind === "broker" && ["On hold", "In review"].includes(record.status) && !hasProof;
     if (needsProof) {
@@ -223,7 +261,7 @@
         ? "Only internal notes are on file. Add the broker’s email, decision letter, or screenshot to document the restriction."
         : "Check your email or call the broker for written confirmation. Attach the reply, decision letter, or screenshot here."));
       proof.append(gap);
-    } else if (!items.length) proof.append(n("p", "ed-empty", "Add a screenshot, document, source link, or dated note."));
+    } else if (!items.length) proof.append(n("p", "ed-empty", isArchived(record) ? "No evidence attached." : "Add a screenshot, document, source link, or dated note."));
     for (const entry of [...items].sort((a,b) => String(b.createdAt).localeCompare(String(a.createdAt)))) {
       const row = n("article", "ed-evidence");
       const mark = n("span", "ed-ev-icon");
@@ -243,22 +281,32 @@
       proof.append(row);
     }
 
-    if (record.kind !== "task") {
-      const followups = records().filter(child => child.kind === "task" && child.parentId === id);
-      const tasks = section(main, "Linked follow-ups", button("Add follow-up", () => newRecord("task", {parentId:id}), "subtle", "plus"));
-      if (!followups.length) tasks.append(n("p", "ed-empty", "No follow-ups linked yet."));
-      for (const child of followups) {
-        const card = n("button", "ed-task-row");
-        card.type = "button";
-        const left = n("span", "ed-task-text");
-        left.append(n("strong", "", child.title));
-        if (child.dueDate) left.append(n("small", "", dateLabel(child.dueDate)));
-        card.append(left, n("span", "ed-tag", child.status));
-        card.addEventListener("click", () => openRecord(child.id));
-        tasks.append(card);
-      }
+    if (kind === "compliance") renderFollowUps(main, record);
+  }
+
+  function renderFollowUps(parent, record) {
+    const followups = records().filter(child => child.kind === "task" && child.parentId === record.id);
+    const broker = record.kind === "broker";
+    const add = !isArchived(record) && button("Add follow-up", () => newRecord("task", {parentId:record.id}), "subtle", "plus");
+    const tasks = section(parent, broker ? "Follow-ups" : "Linked follow-ups", add);
+    function taskCard(child) {
+      const card = n("button", "ed-task-row");
+      card.type = "button";
+      const left = n("span", "ed-task-text");
+      left.append(n("strong", "", child.title));
+      if (child.dueDate) left.append(n("small", "", dateLabel(child.dueDate)));
+      card.append(left);
+      if (!broker) card.append(n("span", "ed-tag", child.status));
+      card.addEventListener("click", () => openRecord(child.id));
+      return card;
     }
-    foot(button("Close", () => modal.close()), button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit"));
+    if (broker) {
+      tasks.classList.add("broker-work-board");
+      tasks.append(window.DeskBoard.render(followups, taskCard, "Broker follow-ups"));
+    } else {
+      if (!followups.length) tasks.append(n("p", "ed-empty", "No follow-ups linked yet."));
+      for (const child of followups) tasks.append(taskCard(child));
+    }
   }
 
   function newMenu() {
@@ -380,6 +428,35 @@
     if (generation === ticket) after(result);
   }
 
+  function confirmComplianceArchive(ids, archived) {
+    const count = ids.length;
+    if (!count) return;
+    const label = count === 1 ? "requirement" : "requirements";
+    const action = archived ? "Archive" : "Restore";
+    start("Compliance register", action + " " + count + " " + label + "?", true);
+    const {form, error} = formSetup();
+    const copy = archived
+      ? "You can restore these items from the Archived tab. Their evidence and follow-ups stay linked."
+      : "These items will appear in the compliance register again.";
+    form.append(n("p", "ed-copy", copy));
+    const submit = addFooter(form, () => modal.close(), action + " " + count + " " + label);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      persist(form, error, submit, {
+        path: "/api/compliance/archive",
+        method: "POST",
+        options: {headers: {"Content-Type":"application/json"}, body: JSON.stringify({ids, archived})}
+      }, result => {
+        modal.close();
+        const total = result.changed;
+        const completed = archived ? "archived" : "restored";
+        desk().notice(Number.isInteger(total)
+          ? total + (total === 1 ? " requirement " : " requirements ") + completed + "."
+          : "Compliance register updated.");
+      });
+    });
+  }
+
   function recordForm(kind, defaults, editing) {
     const spec = kinds[kind];
     if (!spec) return;
@@ -396,7 +473,8 @@
     field(fields, "Next action", "nextAction", defaults.nextAction, {type:"textarea",wide:true,rows:2});
     field(fields, "Contact name, phone, or email", "contact", defaults.contact, {wide:true});
     if (kind === "task") {
-      const choices = [["","Standalone follow-up"], ...records().filter(i => i.kind !== "task").sort((a,b) => a.title.localeCompare(b.title)).map(i => [i.id,i.title])];
+      const parents = records().filter(i => i.kind !== "task" && (!isArchived(i) || (editing && i.id === defaults.parentId)));
+      const choices = [["","Standalone follow-up"], ...parents.sort((a,b) => a.title.localeCompare(b.title)).map(i => [i.id, i.title + (isArchived(i) ? " (archived)" : "")])];
       field(fields, "Linked record", "parentId", defaults.parentId, {choices,wide:true});
     }
     const ref = n("details", "ed-more");
@@ -444,7 +522,8 @@
 
   function chooseEvidenceRecord() {
     start("", "Add evidence", true);
-    if (!records().length) {
+    const eligible = records().filter(record => !isArchived(record));
+    if (!eligible.length) {
       main.append(n("p", "ed-copy", "Create a broker profile, compliance item, or follow-up to attach evidence to it."));
       foot(button("Cancel", () => modal.close()), button("Create record", newMenu, "primary", "plus"));
       return;
@@ -456,7 +535,7 @@
       wide: true, required: true, choices: [["", "Select a record"]]
     });
     for (const [kind, label] of [["broker","Broker profiles"],["compliance","Compliance items"],["task","Follow-ups"]]) {
-      const subset = records().filter(record => record.kind === kind).sort((a,b) => a.title.localeCompare(b.title));
+      const subset = eligible.filter(record => record.kind === kind).sort((a,b) => a.title.localeCompare(b.title));
       if (!subset.length) continue;
       const group = n("optgroup");
       group.label = label;
@@ -556,5 +635,5 @@
     });
   }
 
-  window.DeskEditor = {openRecord, newRecord, newEvidence, newMenu};
+  window.DeskEditor = {openRecord, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive};
 })();

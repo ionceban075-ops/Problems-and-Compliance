@@ -5,6 +5,8 @@ html.ed-open {overflow: hidden;}
   --ed-line: #dfe5ed;
   --ed-blue: #2955dc;
   color: var(--ed-ink);
+}
+dialog.desk-editor {
   width: min(620px, calc(100vw - 2rem));
   max-width: none;
   padding: 0;
@@ -157,7 +159,7 @@ html.ed-open {overflow: hidden;}
 .desk-editor .ed-error {background:#fff0ed;color:#832b1c;border:1px solid #efc4b9;padding:10px 12px;border-radius:7px;margin-top:14px;font-size:.91rem;}
 .desk-editor .ed-error button {margin-top:8px;}
 @media(max-width:550px){
-  .desk-editor,.desk-editor.ed-small {width:calc(100vw - 18px);max-height:93dvh;border-radius:12px;}
+  dialog.desk-editor,dialog.desk-editor.ed-small {width:calc(100vw - 18px);max-height:93dvh;border-radius:12px;}
   .desk-editor .ed-header {padding:19px 17px 14px;}
   .desk-editor .ed-body {padding:17px;}
   .desk-editor .ed-footer {padding:12px 17px;}
@@ -170,3 +172,24 @@ html.ed-open {overflow: hidden;}
   .desk-editor .ed-field-legend,.desk-editor .ed-field label {font-size:.85rem;}
   .desk-editor .ed-section-title {flex-wrap:wrap;}
 }
+
+.broker-profile-page {width:100%;min-width:0;}
+.broker-return {display:inline-flex;align-items:center;min-height:32px;color:var(--ed-blue);font-size:.9rem;font-weight:600;text-decoration:none;}
+.broker-return:hover {text-decoration:underline;}
+.broker-profile-title {padding:8px 0 18px;}
+.broker-profile-title h1 {margin:0;overflow-wrap:anywhere;}
+.broker-profile-title .ed-button {flex-shrink:0;}
+.broker-profile-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px;}
+.broker-profile-body > .ed-tags,.broker-profile-body > .ed-meta,.broker-profile-body > .ed-parent,.broker-profile-body > .ed-source {grid-column:1/-1;}
+.broker-profile-body > .ed-meta,.broker-profile-body > .ed-section,.broker-profile-body > .ed-next {min-width:0;margin:0;padding:18px 20px;border:1px solid var(--ed-line);border-radius:12px;background:white;}
+.broker-profile-body > .ed-meta {grid-template-columns:minmax(120px,1fr) minmax(120px,1fr) minmax(160px,1.5fr);}
+.broker-profile-body > .ed-next {background:#f0f4ff;border-color:#dce5fc;}
+.broker-profile-body .ed-next h2,.broker-profile-body .ed-section h2 {margin:0;color:var(--ed-ink);font-size:1.04rem;font-weight:650;line-height:1.35;}
+.broker-profile-body .ed-next h2 {color:#2545a0;margin-bottom:7px;}
+@media(max-width:760px){
+  .broker-profile-body {grid-template-columns:minmax(0,1fr);}
+  .broker-profile-body > .ed-meta {grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));}
+  .broker-profile-body > .ed-section,.broker-profile-body > .ed-next,.broker-profile-body > .ed-meta {padding:16px;}
+}
+.broker-profile-body > .broker-work-board,.broker-profile-body > .broker-evidence {grid-column:1/-1;}
+.broker-work-board .ed-task-row {margin:0;}

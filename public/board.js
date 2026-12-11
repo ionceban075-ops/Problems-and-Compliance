@@ -1,0 +1,179 @@
+(() => {
+  "use strict";
+
+  const stages = new Map([
+    ["wrong", "What’s wrong"],
+    ["in_process", "In process"],
+    ["done", "Done"]
+  ]);
+  const pending = new Set();
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function stageOf(record) {
+    if (stages.has(record.workStage)) return record.workStage;
+    if (["In review", "In progress"].includes(record.status)) return "in_process";
+    if (["Active", "Closed", "Complete", "Not applicable", "Done"].includes(record.status)) return "done";
+    return "wrong";
+  }
+
+  function render(records, renderCard, label = "Work stages") {
+    const board = element("div", "work-board");
+    board.setAttribute("role", "group");
+    board.setAttribute("aria-label", label);
+    const grid = element("div", "work-board-grid");
+    board.append(grid);
+    const byId = new Map(records.map(record => [record.id, record]));
+    const lanes = new Map();
+    let draggedCard = null;
+    let suppressClick = "";
+
+    for (const [key, name] of stages) {
+      const lane = element("section", "work-lane");
+      lane.dataset.stage = key;
+      lane.setAttribute("aria-label", name);
+      const header = element("div", "work-lane-head");
+      const count = records.filter(record => stageOf(record) === key).length;
+      const title = element("h3", "work-lane-title", name);
+      title.tabIndex = -1;
+      header.append(title, element("span", "work-lane-count", String(count)));
+      const cards = element("div", "work-lane-cards");
+      if (count === 0) cards.append(element("p", "work-lane-empty", "No items"));
+      lane.append(header, cards);
+      grid.append(lane);
+      lanes.set(key, cards);
+    }
+
+    for (const record of records) {
+      const card = element("div", "work-card");
+      card.dataset.recordId = record.id;
+      card.draggable = true;
+      const body = element("div", "work-card-content");
+      body.append(renderCard(record));
+      // Drag the account card, even when the pointer starts on its native link.
+      body.querySelectorAll("a, img").forEach(child => { child.draggable = false; });
+      const controls = element("div", "work-card-controls");
+      const grip = element("span", "work-card-grip");
+      grip.setAttribute("aria-hidden", "true");
+      grip.title = "Drag to another column";
+      const move = element("label", "work-card-move");
+      move.append(element("span", "", "Move"));
+      const select = element("select", "work-stage-select");
+      select.setAttribute("aria-label", "Move " + record.title + " to a stage");
+      for (const [key, name] of stages) {
+        const opt = element("option", "", name);
+        opt.value = key;
+        select.append(opt);
+      }
+      select.value = stageOf(record);
+      move.append(select);
+      controls.append(grip, move);
+      card.append(body, controls);
+      lanes.get(stageOf(record)).append(card);
+    }
+
+    async function moveRecord(card, stage, restoreFocus) {
+      const record = byId.get(card.dataset.recordId);
+      const select = card.querySelector(".work-stage-select");
+      select.value = stageOf(record);
+      if (!stages.has(stage) || stage === stageOf(record) || pending.has(record.id)) return;
+      pending.add(record.id);
+      card.setAttribute("aria-busy", "true");
+      select.disabled = true;
+      const desk = window.Desk;
+      try {
+        const response = await fetch("/api/records/" + encodeURIComponent(record.id) + "/stage", {
+          method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({kind: record.kind, workStage: stage, version: record.version})
+        });
+        const result = await response.json();
+        if (!response.ok) {
+          if (response.status === 409) await desk.refresh();
+          throw Error(result.error || "The stage could not be saved.");
+        }
+        // Keep the confirmed update visible even if the subsequent workspace refresh fails.
+        Object.assign(record, result.record);
+        await desk.refresh();
+        desk.notice("Moved " + record.title + " to " + stages.get(stage) + ".");
+      } catch (err) {
+        desk.notice(err.message || "The stage could not be saved. Try again.");
+      } finally {
+        pending.delete(record.id);
+        card.removeAttribute("aria-busy");
+        select.disabled = false;
+        select.value = stageOf(record);
+        if (restoreFocus && (!document.activeElement || document.activeElement === document.body || card.contains(document.activeElement))) {
+          // A refresh recreates the board, and some filters can hide the moved card.
+          const currentBoard = Array.from(document.querySelectorAll(".work-board")).find(item => item.getAttribute("aria-label") === label);
+          const sameCard = currentBoard && Array.from(currentBoard.querySelectorAll(".work-card")).find(item => item.dataset.recordId === record.id);
+          const target = sameCard?.querySelector("select") || currentBoard?.querySelector('[data-stage="' + stage + '"] .work-lane-title');
+          target?.focus({preventScroll: true});
+        }
+      }
+    }
+
+    board.addEventListener("change", event => {
+      const select = event.target.closest(".work-stage-select");
+      if (select) void moveRecord(select.closest(".work-card"), select.value, true);
+    });
+    function clearHover() {
+      board.querySelectorAll(".work-lane-hover").forEach(lane => lane.classList.remove("work-lane-hover"));
+    }
+    board.addEventListener("dragstart", event => {
+      const card = event.target.closest(".work-card");
+      if (!card || pending.has(card.dataset.recordId) || event.target.closest("select")) {
+        event.preventDefault();
+        return;
+      }
+      draggedCard = card;
+      card.classList.add("work-card-dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("application/x-desk-record", card.dataset.recordId);
+    });
+    board.addEventListener("dragover", event => {
+      const lane = event.target.closest(".work-lane");
+      if (!draggedCard || !lane) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      if (!lane.classList.contains("work-lane-hover")) {
+        clearHover();
+        lane.classList.add("work-lane-hover");
+      }
+    });
+    board.addEventListener("dragleave", event => {
+      const lane = event.target.closest(".work-lane");
+      if (lane && !lane.contains(event.relatedTarget)) lane.classList.remove("work-lane-hover");
+    });
+    board.addEventListener("drop", event => {
+      const lane = event.target.closest(".work-lane");
+      if (!draggedCard || !lane) return;
+      event.preventDefault();
+      clearHover();
+      void moveRecord(draggedCard, lane.dataset.stage, false);
+    });
+    board.addEventListener("dragend", () => {
+      if (!draggedCard) return;
+      const id = draggedCard.dataset.recordId;
+      suppressClick = id;
+      setTimeout(() => { if (suppressClick === id) suppressClick = ""; }, 0);
+      clearHover();
+      draggedCard.classList.remove("work-card-dragging");
+      draggedCard = null;
+    });
+    board.addEventListener("click", event => {
+      if (suppressClick && event.target.closest(".work-card")?.dataset.recordId === suppressClick) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+    return board;
+  }
+
+  window.DeskBoard = {render, stageOf};
+})();
