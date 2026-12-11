@@ -122,8 +122,40 @@
     if(!done&&isUrgent(r))wrap.append(badge("High","priority-high"));else if(done)wrap.append(badge("Done","green"));
     return wrap;
   }
-  function brokerRow(r){
+  function nextBrokerFollowUps() {
+    const earliest = new Map();
+    for (const task of records("task")) {
+      if (!task.parentId || !task.dueDate || !["Open", "In progress"].includes(task.status)) continue;
+      const previous = earliest.get(task.parentId);
+      if (!previous || task.dueDate < previous.dueDate) earliest.set(task.parentId, task);
+    }
+    return earliest;
+  }
+  function brokerSchedule(broker, followUp) {
+    const schedule = el("span", "broker-schedule");
+    schedule.append(icon("calendar"));
+    const lines = el("span", "schedule-lines");
+    const today = todayInFL();
+    function dateLine(label, record) {
+      const line = el("span", "schedule-line");
+      const date = el("time", "", due(record));
+      date.dateTime = record.dueDate;
+      line.append(label + " · ", date);
+      if (record.dueDate <= today) {
+        const overdue = record.dueDate < today;
+        line.append(el("span", overdue ? "schedule-overdue" : "schedule-today", overdue ? " · Overdue" : " · Today"));
+      }
+      lines.append(line);
+    }
+    if (followUp) dateLine("Follow-up", followUp);
+    if (broker.dueDate && broker.dueDate !== followUp?.dueDate) dateLine("Review", broker);
+    if (!followUp && !broker.dueDate) lines.append("No follow-up scheduled");
+    schedule.append(lines);
+    return schedule;
+  }
+  function brokerRow(r, followUp){
     const b=el("button","broker-row");b.onclick=()=>open(r.id);const info=el("span","row-info");info.append(el("strong","",r.title),labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?"Proof on file":needsProof(r)?"Proof needed":"No proof attached"));
+    info.append(brokerSchedule(r, followUp));
     b.append(brokerMark(r),info,badge(r.status,tone(r.status)));return b;
   }
   function registerTable(list){
@@ -155,7 +187,7 @@
     content.append(grid);
     const split=el("div","split");
     const taskPanel=panel("Priority follow-ups","View all",()=>go("tasks",{f:"open"}));const topTasks=tasks.slice(0,4);topTasks.forEach(r=>taskPanel.append(taskRow(r)));if(!topTasks.length)taskPanel.append(noRows("No open follow-ups."));
-    const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);list.forEach(r=>brokerPanel.append(brokerRow(r)));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
+    const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
     split.append(taskPanel,brokerPanel);content.append(split);
     const reg=panel("Compliance register","View all",()=>go("compliance"));reg.append(registerTable(comps.slice(0,4)));content.append(reg);
   }
@@ -174,11 +206,12 @@
       content.append(filterbar(view,[["all","All brokers"],["hold","On hold"],["missing","Missing proof"],["active","Active"]],f));
       let list=records("broker").filter(r=>f==="hold"?r.status==="On hold":f==="missing"?needsProof(r):f==="active"?r.status==="Active":true).sort((a,b)=>a.title.localeCompare(b.title));
       const grid=el("div","broker-grid");
+      const nextDates=nextBrokerFollowUps();
       list.forEach(r=>{
         const box=el("article","broker-card");const rc=el("div","broker-card-top");rc.append(brokerMark(r),badge(r.status,tone(r.status)));
         const title=button("card-title",r.title,()=>open(r.id));const d=el("p","case-excerpt",r.details.split("\n")[0]||"Add the reason and next action in this portfolio.");
         const bottom=el("div","card-foot");bottom.append(labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?proofList(r.id).length+" evidence items":needsProof(r)?"Proof needed":"No proof attached"),button("text-btn","Open file",()=>open(r.id)));
-        box.append(rc,title,d,bottom);grid.append(box);
+        box.append(rc,title,d,brokerSchedule(r,nextDates.get(r.id)),bottom);grid.append(box);
       });content.append(list.length?grid:noRows("No brokers match this view."));return;
     }
     if(view==="tasks"){
