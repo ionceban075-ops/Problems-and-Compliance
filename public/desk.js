@@ -164,6 +164,15 @@
     return broker + " · " + action;
   }
 
+  function mainFollowUpHeading(task, displayTitle, tag = "strong") {
+    const parent = byId(task.parentId);
+    if (parent?.kind !== "broker") return el(tag, "", displayTitle);
+    const name = parent.title.trim();
+    const heading = el(tag);
+    heading.append(el("span", "broker-name", name), displayTitle.slice(name.length));
+    return heading;
+  }
+
   function taskRow(r, displayTitle, inGroup = false) {
     const wrap=el("div","task-row");
     const done=r.status==="Done";const check=actionIcon("check-task"+(done?" checked":""),(done?"Reopen ":"Complete ")+displayTitle,async()=>{
@@ -173,7 +182,7 @@
       catch(e){note(e.message);check.disabled=false;}
     },"check");check.setAttribute("aria-pressed",String(done));
     const body=el("button","task-body");body.onclick=()=>open(r.id);
-    const title=el("strong","",displayTitle);const meta=el("span","meta");
+    const title=inGroup ? el("strong","",displayTitle) : mainFollowUpHeading(r,displayTitle);const meta=el("span","meta");
     const parent=byId(r.parentId);
     const context=parent?.kind==="compliance" ? parent.title : r.category;
     if(context)meta.append(el("span","",context));
@@ -199,7 +208,7 @@
     card.onclick = () => window.DeskEditor.openBrokerFollowUps(group.id);
     const count = el("span", "followup-count" + (group.remaining ? " outstanding" : ""), String(group.remaining));
     count.title = countText;
-    card.append(el("strong", "broker-followups-name", group.title), count);
+    card.append(el("strong", "broker-followups-name broker-name", group.title), count);
     const next = group.firstTask;
     card.append(el("span", "broker-followups-action", next.title));
     if (next.dueDate) card.append(el("span", "broker-followups-date", "Due " + due(next)));
@@ -272,7 +281,7 @@
     return schedule;
   }
   function brokerRow(r, followUp){
-    const b=brokerLink(r,"broker-row");const info=el("span","row-info");info.append(el("strong","",r.title),labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?"Proof on file":needsProof(r)?"Proof needed":"No proof attached"));
+    const b=brokerLink(r,"broker-row");const info=el("span","row-info");info.append(el("strong","broker-name",r.title),labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?"Proof on file":needsProof(r)?"Proof needed":"No proof attached"));
     info.append(brokerSchedule(r, followUp));
     b.append(brokerMark(r),info,brokerPortfolioBadge(r));return b;
   }
@@ -470,7 +479,7 @@
     if (broker.waitingSince) badges.append(labelIc("directory-status waiting", "phone", "Called and waiting"));
     top.append(brokerMark(broker), badges);
 
-    const title = el("h2", "card-title", broker.title);
+    const title = el("h2", "card-title broker-name", broker.title);
     const description = el("p", "case-excerpt", broker.details.split("\n")[0]);
     const proofCount = proofList(broker.id).length;
     const proofLabel = hasProof(broker.id)
@@ -547,7 +556,8 @@
         const box=panel("Trashed follow-ups");
         const removed=followUps(true).sort((a,b)=>b.archivedAt.localeCompare(a.archivedAt)||a.title.localeCompare(b.title));
         for(const task of removed){
-          const row=button("result-row",mainFollowUpTitle(task),()=>open(task.id),"task");
+          const row=button("result-row","",()=>open(task.id),"task");
+          row.append(mainFollowUpHeading(task,mainFollowUpTitle(task),"span"));
           box.append(row);
         }
         if(!removed.length)box.append(noRows("Trash is empty."));
@@ -635,6 +645,7 @@
     const label=isBrokerPage?(broker?.title||(loaded?"Portfolio unavailable":"Broker portfolio")):(views[view]?.[0]||"Search");
     brokerCrumb.hidden=brokerSlash.hidden=!isBrokerPage;
     currentLabel.textContent=label;
+    currentLabel.classList.toggle("broker-name", Boolean(broker));
     currentLabel.title=label;
     document.title=label+" | Fils Compliance Desk";
     if(view!=="search")search.value="";

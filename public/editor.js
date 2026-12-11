@@ -247,6 +247,7 @@
     document.documentElement.classList.add("ed-open");
     h.focus({preventScroll:true});
     modal.scrollTop = 0;
+    return header;
   }
 
   function foot(...elements) {
@@ -265,17 +266,73 @@
     return block;
   }
 
-  function metadata(grid, title, value) {
+  const contactPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?<![\w+])(?:(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}|\+[1-9]\d{7,14})(?!\w)/gi;
+
+  function contactDestination(text) {
+    if (text.includes("@")) return text;
+    const digits = text.replace(/\D/g, "");
+    return digits.length === 10 && !text.startsWith("+") ? "+1" + digits : "+" + digits;
+  }
+
+  function followUpContactLink(text, callHint, brokerName = "") {
+    const email = text.includes("@");
+    const url = email ? "https://mail.google.com/mail/?view=cm&fs=1&to=" + encodeURIComponent(text) : "https://my.quo.com/inbox/";
+    const link = anchor(text, url);
+    const recipient = brokerName ? text + " (" + brokerName + ")" : text;
+    link.setAttribute("aria-label", email ? "Email " + recipient : "Call " + recipient + " with Quo");
+    link.title = email ? "Compose in Gmail" : "Copy number and open Quo in your browser";
+    if (!email) link.addEventListener("click", async () => {
+      const number = contactDestination(text);
+      try {
+        await navigator.clipboard.writeText(number);
+        callHint.textContent = "Paste " + number + " into the Quo dialer and press Call.";
+      } catch {
+        callHint.textContent = "Copy " + number + " and paste it into the Quo dialer.";
+      }
+    });
+    return link;
+  }
+
+  function followUpContactTags(tags, record, callHint) {
+    const contacts = new Map();
+    const addContact = (text, brokerName = "") => {
+      const email = text.includes("@");
+      const key = contactDestination(text).toLowerCase();
+      if (!contacts.has(key)) contacts.set(key, {text, email, brokerName});
+    };
+    const category = (record.category || "").replace(contactPattern, match => {
+      addContact(match);
+      return "";
+    }).trim().replace(/^[\s·,;:/|–-]+|[\s·,;:/|–-]+$/g, "");
+    if (category) tags.append(n("span", "ed-tag ed-muted-tag", category));
+    for (const match of (record.contact || "").matchAll(contactPattern)) addContact(match[0]);
+    const taskChannels = new Set(Array.from(contacts.values(), contact => contact.email));
+    const broker = lookup(record.parentId);
+    if (broker?.kind === "broker") {
+      for (const match of (broker.contact || "").matchAll(contactPattern)) {
+        if (!taskChannels.has(match[0].includes("@"))) addContact(match[0], broker.title);
+      }
+    }
+    for (const {text, email, brokerName} of contacts.values()) {
+      const link = followUpContactLink(text, callHint, brokerName);
+      link.className = "ed-tag ed-contact-tag";
+      const glyph = n("span", "", email ? "✉️" : "📞");
+      glyph.setAttribute("aria-hidden", "true");
+      link.prepend(glyph);
+      tags.append(link);
+    }
+  }
+
+  function metadata(grid, title, value, callHint = null) {
     if (!value) return;
     const item = n("div");
     const description = n("dd");
     if (title === "Contact") {
-      const contactPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|(?:\+?1[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}\b/gi;
       let offset = 0;
       for (const match of value.matchAll(contactPattern)) {
         description.append(document.createTextNode(value.slice(offset, match.index)));
-        const contactLink = n("a", "ed-link", match[0]);
-        contactLink.href = match[0].includes("@") ? "mailto:" + match[0] : "tel:" + match[0].replace(/[^+0-9]/g, "");
+        const contactLink = callHint ? followUpContactLink(match[0], callHint) : n("a", "ed-link", match[0]);
+        if (!callHint) contactLink.href = match[0].includes("@") ? "mailto:" + match[0] : "tel:" + match[0].replace(/[^+0-9]/g, "");
         description.append(contactLink);
         offset = match.index + match[0].length;
       }
@@ -294,12 +351,18 @@
       desk().openBrokerPage(id);
       return;
     }
-    start(kinds[record.kind].name, record.title);
+    const header = start(kinds[record.kind].name, record.title);
     renderRecordDetails(main, record);
     const actions = [button("Close", closeEditor)];
     if (record.kind === "task") {
-      const label = isArchived(record) ? "Restore follow-up" : "Move to trash";
-      actions.push(button(label, () => confirmFollowUpChange(record), "subtle"));
+      const changeTrashStatus = () => confirmFollowUpChange(record);
+      if (isArchived(record)) {
+        actions.push(button("Restore follow-up", changeTrashStatus, "subtle"));
+      } else {
+        const trash = button("🗑️", changeTrashStatus, "trash");
+        trash.setAttribute("aria-label", "Move to trash");
+        header.prepend(trash);
+      }
     }
     if (record.kind === "compliance") {
       const archived = isArchived(record);
@@ -315,7 +378,7 @@
     const back = n("a", "broker-return", "Back to broker portfolios");
     back.href = "/#brokers";
     const header = n("header", "page-title broker-profile-title");
-    const heading = n("h1", "", record.title);
+    const heading = n("h1", "broker-name", record.title);
     const actions = n("div", "broker-profile-actions");
     actions.append(window.DeskBoard.brokerStatusControl(record),
       button("Edit record", () => recordForm("broker", record, true), "primary", "edit"));
@@ -393,8 +456,14 @@
     if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", kind === "task" ? "In trash" : "Archived"));
     if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", kind === "compliance" ? "Urgent" : "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
-    if (record.category && kind !== "compliance") tags.append(n("span", "ed-tag ed-muted-tag", record.category));
+    const callHint = kind === "task" ? n("p", "ed-call-hint") : null;
+    if (callHint) followUpContactTags(tags, record, callHint);
+    else if (record.category && kind !== "compliance") tags.append(n("span", "ed-tag ed-muted-tag", record.category));
     main.append(tags);
+    if (callHint) {
+      callHint.setAttribute("role", "status");
+      main.append(callHint);
+    }
     const metadataGrid = n("dl", "ed-meta");
     if (broker) {
       metadata(metadataGrid, "Next follow-up", dateLabel(nextFollowUp?.dueDate) || "No follow-up scheduled");
@@ -407,14 +476,16 @@
         metadata(metadataGrid, "Case type", record.category || "Unspecified");
       }
       metadata(metadataGrid, "Due date", dateLabel(record.dueDate));
-      metadata(metadataGrid, "Contact", record.contact);
+      metadata(metadataGrid, "Contact", record.contact, callHint);
     }
     if (metadataGrid.childElementCount) main.append(metadataGrid);
     if (broker) renderFollowUps(main, record);
     if (record.parentId && lookup(record.parentId)) {
       const parent = lookup(record.parentId);
       const linked = n("div", "ed-parent");
-      linked.append(n("span", "", "Linked record"), button(parent.title, () => openRecord(parent.id), "text", "folder"));
+      const parentLink = button(parent.title, () => openRecord(parent.id), "text", "folder");
+      if (parent.kind === "broker") parentLink.classList.add("broker-name");
+      linked.append(n("span", "", "Linked record"), parentLink);
       main.append(linked);
     }
     if (record.details || record.kind === "broker") {
@@ -653,7 +724,7 @@
     activeControls.forEach(control => { control.disabled = true; });
     let result;
     try {
-      result = await saveChange(req);
+      result = req.perform ? await req.perform() : await saveChange(req);
       try { await desk().refresh(); }
       catch {
         modal.close();
@@ -775,6 +846,123 @@
     return names;
   }
 
+  function evidenceFileBody(recordId, title, details, file, requestId) {
+    const data = new FormData();
+    data.set("recordId", recordId);
+    data.set("title", title);
+    data.set("details", details);
+    data.set("file", file);
+    if (requestId) data.set("requestId", requestId);
+    return data;
+  }
+
+  function followUpPhotoField(fields) {
+    const input = field(fields, "Photos (optional)", "", "", {type:"file",wide:true,
+      accept:"image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp",
+      hint:"Select one or more JPG, PNG, GIF or WebP photos. Up to 15 MiB each."});
+    input.multiple = true;
+    const list = n("ul", "ed-follow-up-photos");
+    list.setAttribute("aria-label", "Selected photos");
+    list.setAttribute("aria-live", "polite");
+    input.parentElement.append(list);
+    const files = [];
+    let createRequest;
+    let created;
+    let uploaded = 0;
+
+    function renderFiles() {
+      list.replaceChildren();
+      for (const photo of files) {
+        const row = n("li");
+        const text = n("span", "", photo.file.name + (photo.saved ? " · Uploaded" : ""));
+        if (photo.issue) text.append(n("small", "", photo.issue));
+        const remove = button("Remove", () => {
+          files.splice(files.indexOf(photo), 1);
+          renderFiles();
+        }, "text");
+        remove.setAttribute("aria-label", "Remove " + photo.file.name);
+        remove.disabled = Boolean(createRequest);
+        row.append(text, remove);
+        list.append(row);
+      }
+      input.setCustomValidity(files.find(photo => photo.issue)?.issue || "");
+    }
+
+    input.addEventListener("change", () => {
+      for (const file of input.files) {
+        if (files.some(photo => photo.file === file)) continue;
+        const issue = !file.size ? "Choose a photo that contains data."
+          : file.size > 15 * 1024 * 1024 ? "This photo exceeds 15 MiB." : "";
+        files.push({file, issue, requestId:crypto.randomUUID(), saved:false});
+      }
+      input.value = "";
+      renderFiles();
+    });
+
+    async function checkPhotos() {
+      for (const photo of files) {
+        if (!photo.issue) {
+          const bytes = new Uint8Array(await photo.file.slice(0,12).arrayBuffer());
+          const header = String.fromCharCode(...bytes);
+          const supported = (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255)
+            || header.startsWith("\x89PNG\r\n\x1a\n") || /^GIF8[79]a/.test(header)
+            || (header.startsWith("RIFF") && header.slice(8,12) === "WEBP");
+          if (!supported) photo.issue = "Choose a JPG, PNG, GIF or WebP photo.";
+        }
+        if (photo.issue) {
+          renderFiles();
+          throw Error(photo.file.name + " · " + photo.issue);
+        }
+      }
+    }
+
+    async function save(payload, form, error, submit, after) {
+      await persist(form, error, submit, {perform:async () => {
+        if (!createRequest) {
+          await checkPhotos();
+          createRequest = JSON.stringify({...payload, requestId:crypto.randomUUID()});
+        }
+        if (!created) {
+          try {
+            const result = await saveChange({path:"/api/records",method:"POST",
+              options:{headers:{"Content-Type":"application/json"}, body:createRequest}});
+            if (!result.record?.id) throw Error();
+            created = result;
+          } catch (err) {
+            if (err.status >= 400 && err.status < 500) { createRequest = null; throw err; }
+            throw Error("The desk could not confirm the follow-up was saved. Retry to check and upload your photos.");
+          }
+        }
+        while (uploaded < files.length) {
+          const photo = files[uploaded];
+          submit.textContent = "Uploading photo " + (uploaded + 1) + " of " + files.length + "…";
+          try {
+            const result = await saveChange({path:"/api/evidence", method:"POST",options:{
+              body:evidenceFileBody(created.record.id, photo.file.name.slice(0,300), "", photo.file, photo.requestId)}});
+            if (!result.evidence?.id) throw Error();
+          } catch (err) {
+            const reason = err.status ? " " + err.message : "";
+            throw Error("Follow-up saved. " + uploaded + " of " + files.length + " photos confirmed. Retry to finish uploading " + photo.file.name + "." + reason);
+          }
+          photo.saved = true;
+          uploaded++;
+          renderFiles();
+        }
+        return created;
+      }}, after);
+      if (createRequest && form.isConnected && modal.open && uploaded < files.length) {
+        for (const control of form.querySelectorAll("input,select,textarea,button")) control.disabled = true;
+        submit.textContent = created ? "Retry photo upload" : "Retry save";
+        desk().refresh().catch(() => {});
+        if (created) {
+          const cancel = frame.querySelector(".ed-footer button");
+          if (cancel) cancel.textContent = "Close";
+        }
+      }
+    }
+    return {files, save, retrying:() => Boolean(createRequest)};
+  }
+
   function recordForm(kind, defaults, editing) {
     const spec = kinds[kind];
     if (!spec) return;
@@ -799,9 +987,13 @@
     }
     if (kind === "task") {
       const parents = records().filter(i => i.kind !== "task" && (!isArchived(i) || (editing && i.id === defaults.parentId)));
-      const choices = [["","Standalone follow-up"], ...parents.sort((a,b) => a.title.localeCompare(b.title)).map(i => [i.id, i.title + (isArchived(i) ? " (archived)" : "")])];
+      const choices = [["","Standalone follow-up"], ...parents.sort((a,b) => a.title.localeCompare(b.title)).map(parent => {
+        const title = parent.kind === "broker" ? parent.title.toUpperCase() : parent.title;
+        return [parent.id, title + (isArchived(parent) ? " (archived)" : "")];
+      })];
       field(fields, "Linked record", "parentId", defaults.parentId, {choices,wide:true});
     }
+    const photos = kind === "task" && !editing ? followUpPhotoField(fields) : null;
     const ref = n("details", "ed-more");
     if (defaults.sourceLabel || defaults.sourceUrl || (isCase && (defaults.contact || defaults.details))) ref.open = true;
     ref.append(n("summary", "", isCase ? "Details, contact and reference" : "Reference link"));
@@ -821,9 +1013,17 @@
       else modal.close();
     };
     const submit = addFooter(form, cancel, editing ? "Save changes" : isCase ? "Create case" : "Create record");
+    const afterSave = result => {
+      const count = photos?.files.length;
+      desk().notice(count ? "Follow-up created with " + count + (count === 1 ? " photo." : " photos.") : editing ? "Changes saved." : spec.name + " created.");
+      const id = result.record?.id || defaults.id;
+      if (id && lookup(id)) openRecord(id);
+      else modal.close();
+    };
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (locked) return;
+      if (photos?.retrying()) { void photos.save(null, form, error, submit, afterSave); return; }
       const values = Object.fromEntries(new FormData(form).entries());
       Object.keys(values).forEach(key => { values[key] = String(values[key]).trim(); });
       if (!values.title) { showError(error, isCase ? "Enter a case title." : "Enter a name for this record."); return; }
@@ -834,6 +1034,7 @@
       }
       if (values.sourceUrl && !urlOf(values.sourceUrl)) { showError(error, "Enter a full reference URL beginning with https:// or http://."); return; }
       const payload = {...values, kind, parentId:values.parentId || "", ...(editing ? {version:defaults.version} : {})};
+      if (photos?.files.length) { void photos.save(payload, form, error, submit, afterSave); return; }
       persist(form,error,submit,{
         path:editing ? "/api/records/" + encodeURIComponent(defaults.id) : "/api/records",
         method:editing ? "PUT" : "POST",
@@ -847,12 +1048,7 @@
             else recordForm(kind,current,true);
           } catch { showError(error, "Could not load the current version. Try again."); }
         }
-      }, result => {
-        desk().notice(editing ? "Changes saved." : spec.name + " created.");
-        const id = result.record?.id || defaults.id;
-        if (id && lookup(id)) openRecord(id);
-        else modal.close();
-      });
+      }, afterSave);
     });
   }
 
@@ -1003,9 +1199,7 @@
       if (!name) { showError(error,"Enter an evidence title."); return; }
       let options;
       if (current === "file") {
-        const data = new FormData();
-        Object.entries({recordId,title:name,details:details.value.trim(),file:selectedFile}).forEach(([k,v]) => data.set(k,v));
-        options = {body:data};
+        options = {body:evidenceFileBody(recordId, name, details.value.trim(), selectedFile)};
       } else {
         if (current === "link" && !urlOf(url.value.trim())) { showError(error,"Enter a full evidence URL beginning with https:// or http://."); return; }
         if (current === "note" && !details.value.trim()) { showError(error,"Enter the note you want to save."); return; }
