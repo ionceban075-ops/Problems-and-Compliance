@@ -192,4 +192,10 @@ dialog.desk-editor {
   .broker-profile-body > .ed-section,.broker-profile-body > .ed-next,.broker-profile-body > .ed-meta {padding:16px;}
 }
 .broker-profile-body > .broker-work-board,.broker-profile-body > .broker-evidence {grid-column:1/-1;}
+.broker-evidence .ed-section-title,.ed-evidence-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.desk-editor .ed-file-drop {padding:12px;border:1px dashed #99abc3;border-radius:8px;background:#f8fafd;}
+.desk-editor .ed-file-drop input[type=file] {background:white;}
+.desk-editor .ed-file-selection {margin:6px 0 0;font-size:.9rem;overflow-wrap:anywhere;}
+.desk-editor .ed-file-selection:empty {display:none;}
+.desk-editor .ed-file-preview {display:block;max-width:100%;max-height:180px;object-fit:contain;margin:10px 0 0;border-radius:5px;}
 .broker-work-board .ed-task-row {margin:0;}

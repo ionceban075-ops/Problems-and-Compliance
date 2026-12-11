@@ -29,6 +29,13 @@
   let locked = false;
   let sequence = 0;
   let generation = 0;
+  let evidencePreviewUrl;
+
+  function clearEvidencePreview() {
+    if (!evidencePreviewUrl) return;
+    URL.revokeObjectURL(evidencePreviewUrl);
+    evidencePreviewUrl = undefined;
+  }
 
   const desk = () => window.Desk;
   const records = () => desk().state.records || [];
@@ -100,6 +107,7 @@
       if (locked) event.preventDefault();
     });
     modal.addEventListener("close", () => {
+      if (!modal.open) clearEvidencePreview();
       document.documentElement.classList.remove("ed-open");
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
       else {
@@ -112,6 +120,7 @@
 
   function start(type, title, small = false) {
     makeDialog();
+    clearEvidencePreview();
     if (!modal.open) previousFocus = document.activeElement;
     generation++;
     locked = false;
@@ -255,7 +264,12 @@
     }
 
     const items = evidenceFor(id);
-    const proof = section(main, "Evidence & notes", !isArchived(record) && button("Add evidence", () => newEvidence(id), "subtle", "plus"));
+    const evidenceActions = n("div", "ed-evidence-actions");
+    if (!isArchived(record)) {
+      if (broker) evidenceActions.append(button("Upload file or photo", () => newEvidence(id, true), "primary", "upload"));
+      evidenceActions.append(button("Add evidence", () => newEvidence(id), "subtle", "plus"));
+    }
+    const proof = section(main, "Evidence & notes", evidenceActions.childElementCount && evidenceActions);
     if (broker) proof.classList.add("broker-evidence");
     const hasProof = items.some(item => item.type === "file" || item.type === "link");
     const needsProof = record.kind === "broker" && ["On hold", "In review"].includes(record.status) && !hasProof;
@@ -603,7 +617,7 @@
     });
   }
 
-  function newEvidence(recordId) {
+  function newEvidence(recordId, openPicker = false) {
     if (!recordId) { chooseEvidenceRecord(); return; }
     const record = lookup(recordId);
     if (!record) { desk().notice("Open a record to add evidence."); return; }
@@ -621,26 +635,70 @@
     const title = field(fields,"Title","title","",{wide:true,maxLength:300,placeholder:"e.g. Carrier relations response"});
     const details = field(detailGroup,"Notes","details","",{type:"textarea",wide:true,rows:3});
     let selectedFile;
-    const file = field(dynamic, "Screenshot or document", "file", "", {type:"file",wide:true,hint:"Up to 15 MB per file."});
+    const file = field(dynamic, "File or photo", "file", "", {type:"file",wide:true,hint:"Choose or drop one file, or paste a screenshot. Up to 15 MB."});
     const fileWrap = file.parentElement;
+    fileWrap.classList.add("ed-file-drop");
+    const selection = n("p", "ed-file-selection");
+    selection.setAttribute("role", "status");
+    const preview = n("img", "ed-file-preview");
+    preview.alt = "Selected image preview";
+    preview.hidden = true;
+    fileWrap.append(selection, preview);
     const url = field(dynamic, "Evidence URL", "url", "", {type:"url",wide:true,placeholder:"https://"});
     const urlWrap = url.parentElement;
-    file.addEventListener("change", () => {
-      const old = selectedFile;
-      selectedFile = file.files[0];
-      if (!title.value || (old && title.value === old.name)) title.value = selectedFile?.name || "";
+    function selectFiles(files) {
+      if (locked) return;
+      const previousName = selectedFile?.name;
+      const candidate = files[0];
+      const issue = files.length > 1 ? "Choose one attachment at a time."
+        : !candidate?.size ? "Choose a photo or file that contains data."
+        : candidate.size > 15 * 1024 * 1024 ? "Choose a file up to 15 MB." : "";
+      selectedFile = issue ? null : candidate;
+      if (!title.value || title.value === previousName) title.value = selectedFile?.name || "";
+      preview.hidden = true;
+      preview.removeAttribute("src");
+      clearEvidencePreview();
+      selection.textContent = selectedFile ? "Selected: " + selectedFile.name : "";
+      if (issue) {
+        file.value = "";
+        showError(error, issue);
+        return;
+      }
+      error.hidden = true;
+      if (files !== file.files) file.files = files;
+      if (["image/png","image/jpeg","image/webp","image/gif"].includes(selectedFile.type)) {
+        evidencePreviewUrl = URL.createObjectURL(selectedFile);
+        preview.src = evidencePreviewUrl;
+        preview.hidden = false;
+      }
+    }
+    preview.addEventListener("error", () => { preview.hidden = true; });
+    file.addEventListener("change", () => selectFiles(file.files));
+    frame.addEventListener("dragover", event => {
+      if (current !== "file" || !event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = locked ? "none" : "copy";
+    });
+    frame.addEventListener("drop", event => {
+      if (current !== "file" || !event.dataTransfer.types.includes("Files")) return;
+      event.preventDefault();
+      selectFiles(event.dataTransfer.files);
+    });
+    frame.addEventListener("paste", event => {
+      if (current !== "file" || !event.clipboardData?.files.length) return;
+      event.preventDefault();
+      selectFiles(event.clipboardData.files);
     });
     function pick(type) {
       current = type;
       fileWrap.hidden = type !== "file";
-      file.required = type === "file";
       file.disabled = type !== "file";
       urlWrap.hidden = type !== "link";
       url.disabled = type !== "link";
       url.required = type === "link";
       title.required = type !== "file";
       details.required = type === "note";
-      help.textContent = {file:"Attach the original email, screenshot, or document.",link:"Save a link to a broker email, thread, or other supporting record.",note:"Record who you spoke with, when, and what they confirmed."}[type];
+      help.textContent = {file:"Attach a photo, screenshot, email, or document.",link:"Save a link to a broker email, thread, or other supporting record.",note:"Record who you spoke with, when, and what they confirmed."}[type];
       detailGroup.querySelector("label").textContent = type === "note" ? "Call or internal note" : "Notes";
       radios.forEach(([key, radio]) => { radio.checked = key === type; });
     }
@@ -664,12 +722,11 @@
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (locked) return;
-      const name = title.value.trim() || (current === "file" ? selectedFile?.name : "");
+      if (current === "file" && !selectedFile) { showError(error,"Choose a file or photo first."); return; }
+      const name = title.value.trim() || (current === "file" ? selectedFile.name : "");
       if (!name) { showError(error,"Enter an evidence title."); return; }
       let options;
       if (current === "file") {
-        if (!selectedFile || !selectedFile.size) { showError(error,"Choose a nonempty file first."); return; }
-        if (selectedFile.size > 15 * 1024 * 1024) { showError(error,"Choose a file smaller than 15 MB."); return; }
         const data = new FormData();
         Object.entries({recordId,title:name,details:details.value.trim(),file:selectedFile}).forEach(([k,v]) => data.set(k,v));
         options = {body:data};
@@ -683,6 +740,7 @@
         openRecord(recordId);
       });
     });
+    if (openPicker) file.click();
   }
 
   window.DeskEditor = {openRecord, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive};
