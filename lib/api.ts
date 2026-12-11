@@ -61,14 +61,15 @@ const readStatus = `CASE WHEN kind = 'compliance' THEN CASE workStage
   WHEN 'in_process' THEN '${complianceStatusByStage.in_process}'
   WHEN 'done' THEN CASE WHEN status = 'Not applicable' THEN status ELSE '${complianceStatusByStage.done}' END
   ELSE status END ELSE status END AS status`;
-const readRecordColumns = recordFields.map(field => field === "status" ? readStatus : field).join(", ") + `, archivedAt, waitingSince,
-  CASE WHEN kind = 'compliance' THEN COALESCE(caseScope, 'firm') END AS caseScope,
-  CASE WHEN kind = 'compliance' THEN COALESCE(driverName, '') END AS driverName,
-  COALESCE(workStage, CASE
+const effectiveWorkStage = `COALESCE(workStage, CASE
   WHEN kind = 'broker' AND status = 'Closed' THEN 'wrong'
   WHEN status IN ('In review', 'In progress') THEN 'in_process'
   WHEN status IN ('Active', 'Closed', 'Complete', 'Not applicable', 'Done') THEN 'done'
-  ELSE 'wrong' END) AS workStage`;
+  ELSE 'wrong' END)`;
+const readRecordColumns = recordFields.map(field => field === "status" ? readStatus : field).join(", ") + `, archivedAt, waitingSince,
+  CASE WHEN kind = 'compliance' THEN COALESCE(caseScope, 'firm') END AS caseScope,
+  CASE WHEN kind = 'compliance' THEN COALESCE(driverName, '') END AS driverName,
+  ${effectiveWorkStage} AS workStage`;
 const evidenceColumns = evidenceFields.join(", ");
 const maxFileBytes = 15 * 1024 * 1024;
 
@@ -244,6 +245,46 @@ async function setWorkStage(request: Request, db: D1Database, id: string) {
   throw new InputError("This record changed. Reload it before moving it.", 409);
 }
 
+async function moveBrokerFollowUps(request: Request, db: D1Database) {
+  const { brokerId, fromStage, workStage, tasks } = await readJson(request);
+  const validId = /^[A-Za-z0-9_-]{1,128}$/;
+  if (typeof brokerId !== "string" || !validId.test(brokerId)) throw new InputError("Select a broker.");
+  if (typeof fromStage !== "string" || !Object.hasOwn(taskStatusByStage, fromStage) ||
+      typeof workStage !== "string" || !Object.hasOwn(taskStatusByStage, workStage)) {
+    throw new InputError("Choose valid follow-up columns.");
+  }
+  if (!Array.isArray(tasks) || !tasks.length) throw new InputError("Select the follow-ups to move.");
+  const selected = new Map<string, number>();
+  for (const task of tasks) {
+    if (!task || typeof task.id !== "string" || !validId.test(task.id) || selected.has(task.id) ||
+        !Number.isSafeInteger(task.version) || task.version < 1) {
+      throw new InputError("Each selected follow-up needs a unique ID and a valid version.");
+    }
+    selected.set(task.id, task.version);
+  }
+
+  // Materialize the complete selection before any row's status or version changes.
+  const selection = `WITH eligible AS MATERIALIZED (
+    SELECT records.id FROM records JOIN json_each(?) AS selected
+      ON records.id = selected.key AND records.version = selected.value
+    WHERE kind = 'task' AND archivedAt IS NULL AND parentId = ? AND ${effectiveWorkStage} = ?
+      AND EXISTS (SELECT 1 FROM records AS broker WHERE broker.id = records.parentId
+                  AND broker.kind = 'broker' AND broker.archivedAt IS NULL)
+  )`;
+  const args = [JSON.stringify(Object.fromEntries(selected)), brokerId, fromStage];
+  if (fromStage === workStage) {
+    const count = await db.prepare(selection + " SELECT COUNT(*) AS count FROM eligible").bind(...args).first<number>("count");
+    if (count === selected.size) return json({ changed: 0 });
+  } else {
+    const moved = await db.prepare(selection + `
+      UPDATE records SET workStage = NULL, status = ?, updatedAt = ?, version = version + 1
+      WHERE id IN (SELECT id FROM eligible) AND (SELECT COUNT(*) FROM eligible) = ?`)
+      .bind(...args, taskStatusByStage[workStage as WorkStage], new Date().toISOString(), selected.size).run();
+    if (moved.meta.changes === selected.size) return json({ changed: selected.size });
+  }
+  throw new InputError("The selected follow-ups changed. Refresh the board before moving them.", 409);
+}
+
 async function setBrokerCallHold(request: Request, db: D1Database, id: string) {
   const { waiting, version } = await readJson(request);
   if (typeof waiting !== "boolean") throw new InputError("Choose whether the broker is waiting.");
@@ -417,6 +458,7 @@ export async function handleApi(request: Request, env: WorkspaceEnv): Promise<Re
     }
     if (path === "/api/compliance/archive" && request.method === "POST") return await setComplianceArchive(request, env.DB);
     if (path === "/api/follow-ups/archive" && request.method === "POST") return await setFollowUpArchive(request, env.DB);
+    if (path === "/api/follow-ups/stage" && request.method === "PATCH") return await moveBrokerFollowUps(request, env.DB);
     const stage = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/stage$/.exec(path);
     if (stage && request.method === "PATCH") return await setWorkStage(request, env.DB, stage[1]);
     const callHold = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/call-hold$/.exec(path);
