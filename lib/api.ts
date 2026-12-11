@@ -50,6 +50,7 @@ const mutableFields = recordFields.filter(key => !["id", "kind", "updatedAt", "v
 const recordColumns = recordFields.join(", ");
 // Existing records follow their account or action status until moved on the board.
 const readRecordColumns = recordColumns + `, archivedAt, COALESCE(workStage, CASE
+  WHEN kind = 'broker' AND status = 'Closed' THEN 'wrong'
   WHEN status IN ('In review', 'In progress') THEN 'in_process'
   WHEN status IN ('Active', 'Closed', 'Complete', 'Not applicable', 'Done') THEN 'done'
   ELSE 'wrong' END) AS workStage`;
