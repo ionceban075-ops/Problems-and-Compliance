@@ -138,13 +138,14 @@ async function saveRecord(request: Request, db: D1Database, id?: string) {
   const updatedAt = new Date().toISOString();
   if (id) {
     const current = await fetchRecord(db, id);
+    if (current.kind === "task" && current.archivedAt) throw new InputError("Restore the follow-up before editing it.", 409);
     if (data.kind !== current.kind) throw new InputError("This record type cannot be changed.");
     const version = input.version;
     if (typeof version !== "number" || !Number.isInteger(version) || version < 1) throw new InputError("Reopen the record to get the latest version.", 409);
     const bindings = mutableFields.map(k => data[k as keyof typeof data]);
     const saved = await db.prepare(
       `UPDATE records SET ${mutableFields.map(k => k + " = ?").join(", ")}, updatedAt = ?, version = version + 1
-       WHERE id = ? AND version = ? RETURNING ${readRecordColumns}`
+       WHERE id = ? AND version = ? AND (kind <> 'task' OR archivedAt IS NULL) RETURNING ${readRecordColumns}`
     ).bind(...bindings, updatedAt, id, version).first<WorkspaceRecord>();
     if (!saved) throw new InputError("This record was edited elsewhere. Reload it before saving.", 409);
     return json({ record: saved });
@@ -202,6 +203,28 @@ async function setComplianceArchive(request: Request, db: D1Database) {
   return json({ changed: result.meta.changes });
 }
 
+async function setFollowUpArchive(request: Request, db: D1Database) {
+  const { id, archived, version } = await readJson(request);
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(id) || typeof archived !== "boolean") {
+    throw new InputError("Select a follow-up to remove or restore.");
+  }
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    throw new InputError("Reload the follow-up to get its latest version.", 409);
+  }
+  const updatedAt = new Date().toISOString();
+  const oldState = archived ? "IS NULL" : "IS NOT NULL";
+  const saved = await db.prepare(
+    `UPDATE records SET archivedAt = ?, updatedAt = ?, version = version + 1
+     WHERE id = ? AND kind = 'task' AND version = ? AND archivedAt ${oldState}
+     RETURNING ${readRecordColumns}`
+  ).bind(archived ? updatedAt : null, updatedAt, id, version).first<WorkspaceRecord>();
+  if (saved) return json({ changed: 1, record: saved });
+  const current = await fetchRecord(db, id);
+  if (current.kind !== "task") throw new InputError("Select a follow-up to remove or restore.");
+  if (Boolean(current.archivedAt) === archived) return json({ changed: 0, record: current });
+  throw new InputError("This follow-up changed. Reload it before trying again.", 409);
+}
+
 async function saveEvidence(request: Request, env: WorkspaceEnv) {
   const isUpload = request.headers.get("content-type")?.startsWith("multipart/form-data");
   let values: Input;
@@ -229,12 +252,16 @@ async function saveEvidence(request: Request, env: WorkspaceEnv) {
     url: type === "link" ? webUrl(values, "url", true) : type === "file" ? "/api/files/" + id : "",
     createdAt: new Date().toISOString(),
   };
-  await fetchRecord(env.DB, recordId);
+  const record = await fetchRecord(env.DB, recordId);
+  if (record.kind === "task" && record.archivedAt) throw new InputError("Restore the follow-up before adding evidence.", 409);
   const objectKey = file ? "evidence/" + id : null;
   if (file && objectKey) await env.BUCKET.put(objectKey, file);
   try {
-    await env.DB.prepare(`INSERT INTO evidence (${evidenceColumns}, objectKey, filename) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(...evidenceFields.map(k => row[k]), objectKey, file?.name.slice(-255) ?? null).run();
+    const inserted = await env.DB.prepare(
+      `INSERT INTO evidence (${evidenceColumns}, objectKey, filename)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? FROM records WHERE id = ? AND (kind <> 'task' OR archivedAt IS NULL)`
+    ).bind(...evidenceFields.map(k => row[k]), objectKey, file?.name.slice(-255) ?? null, recordId).run();
+    if (!inserted.meta.changes) throw new InputError("Restore the follow-up before adding evidence.", 409);
   } catch (error) {
     if (objectKey) {
       // A lost D1 acknowledgement may still mean the insert committed. Only
@@ -297,6 +324,7 @@ export async function handleApi(request: Request, env: WorkspaceEnv): Promise<Re
       return json({ records: records.results, evidence: evidence.results });
     }
     if (path === "/api/compliance/archive" && request.method === "POST") return await setComplianceArchive(request, env.DB);
+    if (path === "/api/follow-ups/archive" && request.method === "POST") return await setFollowUpArchive(request, env.DB);
     const stage = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/stage$/.exec(path);
     if (stage && request.method === "PATCH") return await setWorkStage(request, env.DB, stage[1]);
     if (path === "/api/records" && request.method === "POST") return await saveRecord(request, env.DB);
