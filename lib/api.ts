@@ -10,6 +10,7 @@ const statuses = {
 } as const;
 
 const taskStatusByStage = { wrong: "Open", in_process: "In progress", done: "Done" } as const;
+const complianceStatusByStage = { wrong: "Needs review", in_process: "In progress", done: "Complete" } as const;
 type WorkStage = keyof typeof taskStatusByStage;
 type Kind = keyof typeof statuses;
 type Input = Record<string, unknown>;
@@ -33,6 +34,8 @@ interface WorkspaceRecord {
   archivedAt?: string | null;
   waitingSince?: string | null;
   workStage?: WorkStage;
+  caseScope?: "driver" | "firm" | null;
+  driverName?: string | null;
 }
 
 interface Evidence {
@@ -49,8 +52,17 @@ const recordFields = ["id", "kind", "title", "status", "priority", "category", "
 const evidenceFields = ["id", "recordId", "title", "type", "url", "details", "createdAt"] as const;
 const mutableFields = recordFields.filter(key => !["id", "kind", "updatedAt", "version"].includes(key));
 const recordColumns = recordFields.join(", ");
-// Existing records follow their account or action status until moved on the board.
-const readRecordColumns = recordColumns + `, archivedAt, waitingSince, COALESCE(workStage, CASE
+const insertRecordValues = `(${recordColumns}, caseScope, driverName) VALUES (${recordFields.map(() => "?").join(", ")}, ?, ?)`;
+// Older compliance board moves only wrote workStage. Expose that choice everywhere a case is read.
+const readStatus = `CASE WHEN kind = 'compliance' THEN CASE workStage
+  WHEN 'wrong' THEN '${complianceStatusByStage.wrong}'
+  WHEN 'in_process' THEN '${complianceStatusByStage.in_process}'
+  WHEN 'done' THEN CASE WHEN status = 'Not applicable' THEN status ELSE '${complianceStatusByStage.done}' END
+  ELSE status END ELSE status END AS status`;
+const readRecordColumns = recordFields.map(field => field === "status" ? readStatus : field).join(", ") + `, archivedAt, waitingSince,
+  CASE WHEN kind = 'compliance' THEN COALESCE(caseScope, 'firm') END AS caseScope,
+  CASE WHEN kind = 'compliance' THEN COALESCE(driverName, '') END AS driverName,
+  COALESCE(workStage, CASE
   WHEN kind = 'broker' AND status = 'Closed' THEN 'wrong'
   WHEN status IN ('In review', 'In progress') THEN 'in_process'
   WHEN status IN ('Active', 'Closed', 'Complete', 'Not applicable', 'Done') THEN 'done'
@@ -114,6 +126,18 @@ function recordData(input: Input) {
   };
 }
 
+function complianceCaseFields(input: Input, kind: string, current?: WorkspaceRecord) {
+  if (kind !== "compliance") return { caseScope: null, driverName: null };
+  const caseScope = input.caseScope === undefined ? (current?.caseScope ?? "firm") : input.caseScope;
+  if (caseScope === "firm") return { caseScope, driverName: "" } as const;
+  if (caseScope !== "driver") throw new InputError("Choose a driver or firm case.");
+  const name = input.driverName === undefined ? current?.driverName : input.driverName;
+  if (typeof name !== "string" || !name.trim()) throw new InputError("Enter the driver's name for this case.");
+  const driverName = name.trim().replace(/\s+/g, " ");
+  if (driverName.length > 240) throw new InputError("The driver's name exceeds 240 characters.");
+  return { caseScope, driverName } as const;
+}
+
 async function readJson(request: Request): Promise<Input> {
   if (Number(request.headers.get("content-length")) > 192 * 1024) throw new InputError("The entry is too large.", 413);
   let input: unknown;
@@ -144,17 +168,21 @@ async function saveRecord(request: Request, db: D1Database, id?: string) {
     if (data.kind !== current.kind) throw new InputError("This record type cannot be changed.");
     const version = input.version;
     if (typeof version !== "number" || !Number.isInteger(version) || version < 1) throw new InputError("Reopen the record to get the latest version.", 409);
+    if (version !== current.version) throw new InputError("This record was edited elsewhere. Reload it before saving.", 409);
+    const { caseScope, driverName } = complianceCaseFields(input, data.kind, current);
+    const resetStage = data.kind === "compliance" && data.status !== current.status ? ", workStage = NULL" : "";
     const bindings = mutableFields.map(k => data[k as keyof typeof data]);
     const saved = await db.prepare(
-      `UPDATE records SET ${mutableFields.map(k => k + " = ?").join(", ")}, updatedAt = ?, version = version + 1
+      `UPDATE records SET ${mutableFields.map(k => k + " = ?").join(", ")}, caseScope = ?, driverName = ?${resetStage}, updatedAt = ?, version = version + 1
        WHERE id = ? AND version = ? AND (kind <> 'task' OR archivedAt IS NULL) RETURNING ${readRecordColumns}`
-    ).bind(...bindings, updatedAt, id, version).first<WorkspaceRecord>();
+    ).bind(...bindings, caseScope, driverName, updatedAt, id, version).first<WorkspaceRecord>();
     if (!saved) throw new InputError("This record was edited elsewhere. Reload it before saving.", 409);
     return json({ record: saved });
   }
   const row: WorkspaceRecord = { id: crypto.randomUUID(), ...data, updatedAt, version: 1, archivedAt: null };
-  const saved = await db.prepare(`INSERT INTO records (${recordColumns}) VALUES (${recordFields.map(() => "?").join(", ")}) RETURNING ${readRecordColumns}`)
-    .bind(...recordFields.map(k => row[k])).first<WorkspaceRecord>();
+  const { caseScope, driverName } = complianceCaseFields(input, data.kind);
+  const saved = await db.prepare(`INSERT INTO records ${insertRecordValues} RETURNING ${readRecordColumns}`)
+    .bind(...recordFields.map(k => row[k]), caseScope, driverName).first<WorkspaceRecord>();
   return json({ record: saved }, 201);
 }
 
@@ -175,13 +203,15 @@ async function setWorkStage(request: Request, db: D1Database, id: string) {
   if (current.workStage === stage) return json({ record: current });
   if (current.version !== version) throw new InputError("This record changed. Reload it before moving it.", 409);
 
-  // Follow-up completion also drives due dates and completion controls.
-  // A broker or requirement keeps its underlying business status when moved.
-  const task = kind === "task";
+  let status = current.status;
+  if (kind === "task") status = taskStatusByStage[stage as WorkStage];
+  if (kind === "compliance" && !(stage === "done" && status === "Not applicable")) {
+    status = complianceStatusByStage[stage as WorkStage];
+  }
   const saved = await db.prepare(
     `UPDATE records SET workStage = ?, status = ?, updatedAt = ?, version = version + 1
      WHERE id = ? AND version = ? AND archivedAt IS NULL RETURNING ${readRecordColumns}`
-  ).bind(task ? null : stage, task ? taskStatusByStage[stage as WorkStage] : current.status,
+  ).bind(kind === "broker" ? stage : null, status,
     new Date().toISOString(), id, version).first<WorkspaceRecord>();
   if (saved) return json({ record: saved });
   const latest = await fetchRecord(db, id);
