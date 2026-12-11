@@ -3,7 +3,7 @@ import { readFile, mkdir } from "node:fs/promises";
 import { extname } from "node:path";
 
 const local = process.argv.includes("--local");
-const names = ["index.html", "desk.js", "editor.js", "desk.css", "editor.css", "favicon.svg", "icons.svg", "fonts/dm-regular.woff", "fonts/dm-bold.woff"];
+const names = ["index.html", "desk.js", "editor.js", "board.js", "desk.css", "editor.css", "board.css", "favicon.svg", "icons.svg", "fonts/dm-regular.woff", "fonts/dm-bold.woff"];
 const types = {".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8", ".js":"application/javascript; charset=utf-8", ".woff":"font/woff", ".svg":"image/svg+xml"};
 const files = Object.fromEntries(await Promise.all(names.map(async name => {
   const data = await readFile(new URL("../public/"+name, import.meta.url));
