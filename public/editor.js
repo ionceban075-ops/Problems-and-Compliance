@@ -3,9 +3,10 @@
 
   const kinds = {
     broker: { name: "Broker profile", icon: "building", title: "Company name", status: ["On hold", "In review", "Active", "Closed"], description: "Reason and background", help: "Company status, contacts, and evidence." },
-    compliance: { name: "Compliance item", icon: "shield", title: "Requirement name", status: ["Needs review", "In progress", "Complete", "Not applicable"], description: "Requirement and applicability", help: "A requirement, its status, and supporting records." },
+    compliance: { name: "Compliance case", icon: "shield", title: "Case title", status: ["Needs review", "In progress", "Complete", "Not applicable"], description: "Case details", help: "A driver or firm issue, its next action, and supporting evidence." },
     task: { name: "Follow-up", icon: "check", title: "Action to take", status: ["Open", "In progress", "Done"], description: "Details", help: "A call, email, or other action to complete." }
   };
+  const caseTypes = ["Citation", "Complaint", "Fine / penalty", "Amendment", "Problem", "Reminder", "Other"];
   const symbols = {
     building: ["M3 21h18M5 21V5l10-2v18M15 8h4v13M8 8h1m2-1h1M8 12h1m2-1h1M8 16h1m2-1h1"],
     shield: ["m12 3 8 3.5v5.7c0 4.4-3.4 7.4-8 9.1-4.6-1.7-8-4.7-8-9.1V6.5L12 3Z", "m8.7 12 2.2 2.2 4.5-4.5"],
@@ -275,8 +276,11 @@
       const label = isArchived(record) ? "Restore follow-up" : "Move to trash";
       actions.push(button(label, () => confirmFollowUpChange(record), "subtle"));
     }
-    if (!isArchived(record)) actions.push(button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit"));
-    else if (record.kind === "compliance") actions.push(button("Restore requirement", () => confirmComplianceArchive([id], false), "primary"));
+    if (record.kind === "compliance") {
+      const archived = isArchived(record);
+      actions.push(button(archived ? "Restore case" : "Archive case", () => confirmComplianceArchive([id], !archived, true), archived ? "primary" : "subtle"));
+    }
+    if (!isArchived(record)) actions.push(button(record.kind === "compliance" ? "Edit case" : "Edit record", () => recordForm(record.kind, record, true), "primary", "edit"));
     foot(...actions);
   }
 
@@ -362,9 +366,9 @@
     const status = window.DeskBoard.statusLabel(kind, record.status);
     tags.append(n("span", "ed-tag" + statusClass, broker ? "Status on file · " + status : status));
     if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", kind === "task" ? "In trash" : "Archived"));
-    if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
+    if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", kind === "compliance" ? "Urgent" : "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
-    if (record.category) tags.append(n("span", "ed-tag ed-muted-tag", record.category));
+    if (record.category && kind !== "compliance") tags.append(n("span", "ed-tag ed-muted-tag", record.category));
     main.append(tags);
     const metadataGrid = n("dl", "ed-meta");
     if (broker) {
@@ -373,7 +377,11 @@
       metadata(metadataGrid, "Contact", record.contact || "No contact recorded");
       metadataGrid.append(brokerCallHold(record));
     } else {
-      metadata(metadataGrid, kind === "task" ? "Due date" : "Review or due date", dateLabel(record.dueDate));
+      if (kind === "compliance") {
+        metadata(metadataGrid, "Case for", record.caseScope === "driver" ? "Driver · " + (record.driverName || "Name missing") : "Firm");
+        metadata(metadataGrid, "Case type", record.category || "Unspecified");
+      }
+      metadata(metadataGrid, "Due date", dateLabel(record.dueDate));
       metadata(metadataGrid, "Contact", record.contact);
     }
     if (metadataGrid.childElementCount) main.append(metadataGrid);
@@ -633,18 +641,19 @@
     });
   }
 
-  function confirmComplianceArchive(ids, archived) {
+  function confirmComplianceArchive(ids, archived, fromCase = false) {
     const count = ids.length;
     if (!count) return;
-    const label = count === 1 ? "requirement" : "requirements";
+    const label = count === 1 ? "case" : "cases";
     const action = archived ? "Archive" : "Restore";
     start("Compliance register", action + " " + count + " " + label + "?", true);
     const {form, error} = formSetup();
     const copy = archived
-      ? "You can restore these items from the Archived tab. Their evidence and follow-ups stay linked."
-      : "These items will appear in the compliance register again.";
+      ? "Archived cases keep their evidence and follow-ups. You can restore them from the Archived tab."
+      : "Restored cases will appear in the compliance register again.";
     form.append(n("p", "ed-copy", copy));
-    const submit = addFooter(form, () => modal.close(), action + " " + count + " " + label);
+    const returnFromArchive = () => fromCase && lookup(ids[0]) ? openRecord(ids[0]) : modal.close();
+    const submit = addFooter(form, returnFromArchive, action + " " + count + " " + label);
     form.addEventListener("submit", event => {
       event.preventDefault();
       persist(form, error, submit, {
@@ -652,14 +661,58 @@
         method: "POST",
         options: {headers: {"Content-Type":"application/json"}, body: JSON.stringify({ids, archived})}
       }, result => {
-        modal.close();
+        returnFromArchive();
         const total = result.changed;
         const completed = archived ? "archived" : "restored";
         desk().notice(Number.isInteger(total)
-          ? total + (total === 1 ? " requirement " : " requirements ") + completed + "."
+          ? total + (total === 1 ? " case " : " cases ") + completed + "."
           : "Compliance register updated.");
       });
     });
+  }
+
+  function suggestValues(input, values) {
+    if (!values.length) return;
+    const list = n("datalist");
+    list.id = input.id + "-suggestions";
+    for (const value of values) {
+      const option = n("option");
+      option.value = value;
+      list.append(option);
+    }
+    input.setAttribute("list", list.id);
+    input.parentElement.append(list);
+  }
+
+  function caseFields(fields, defaults, statusChoices) {
+    const scope = field(fields, "Case for", "caseScope", defaults.caseScope || "firm", {choices:[["firm","Firm"],["driver","Driver"]]});
+    const driver = field(fields, "Driver name", "driverName", defaults.driverName, {maxLength:240, placeholder:"Choose or enter a name"});
+    const names = new Map();
+    for (const record of records()) {
+      if (record.kind !== "compliance" || record.caseScope !== "driver" || !record.driverName) continue;
+      const name = record.driverName.trim().replace(/\s+/g, " ");
+      if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
+    }
+    suggestValues(driver, [...names.values()].sort((a,b) => a.localeCompare(b)));
+    const updateScope = () => {
+      const isDriver = scope.value === "driver";
+      driver.parentElement.hidden = !isDriver;
+      driver.required = isDriver;
+      driver.disabled = !isDriver;
+      scope.parentElement.classList.toggle("ed-full", !isDriver);
+    };
+    scope.addEventListener("change", updateScope);
+    updateScope();
+    field(fields, "Case title", "title", defaults.title, {required:true,wide:true,maxLength:240});
+    const categories = new Set(caseTypes);
+    for (const record of records()) if (record.kind === "compliance" && record.category) categories.add(record.category);
+    const category = field(fields, "Case type", "category", defaults.category, {maxLength:160,placeholder:"Choose or enter a type"});
+    suggestValues(category, [...categories]);
+    field(fields, "Status", "status", defaults.status || "Needs review", {choices:statusChoices});
+    field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:[["High","Urgent"],["Normal","Normal"],["Low","Low"]]});
+    field(fields, "Due date", "dueDate", defaults.dueDate, {type:"date"});
+    field(fields, "Next action", "nextAction", defaults.nextAction, {type:"textarea",wide:true,rows:2});
+    return names;
   }
 
   function recordForm(kind, defaults, editing) {
@@ -669,36 +722,51 @@
     const {form,error} = formSetup();
     const fields = n("div", "ed-fields");
     form.append(fields);
-    field(fields, spec.title, "title", defaults.title, {required:true,wide:true,maxLength:240, placeholder:kind === "broker" ? "Broker company name" : kind === "task" ? "e.g. Call the carrier relations team" : "e.g. Confirm annual registration"});
     const statusChoices = spec.status.map(status => [status, window.DeskBoard.statusLabel(kind, status)]);
-    field(fields, kind === "broker" ? "Status on file" : "Status", "status", defaults.status || spec.status[0], {choices:statusChoices});
-    field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:["High","Normal","Low"]});
-    field(fields, "Category", "category", defaults.category, {placeholder:kind === "compliance" ? "e.g. Operating authority" : kind === "task" ? "e.g. Phone call" : "e.g. Auto transport"});
-    field(fields, kind === "task" ? "Due date" : "Review or due date", "dueDate", defaults.dueDate, {type:"date"});
-    field(fields, spec.description, "details", defaults.details, {type:"textarea",wide:true});
-    field(fields, "Next action", "nextAction", defaults.nextAction, {type:"textarea",wide:true,rows:2});
-    field(fields, "Contact name, phone, or email", "contact", defaults.contact, {wide:true});
+    const isCase = kind === "compliance";
+    let driverNames;
+    if (isCase) {
+      driverNames = caseFields(fields, defaults, statusChoices);
+    } else {
+      field(fields, spec.title, "title", defaults.title, {required:true,wide:true,maxLength:240, placeholder:kind === "broker" ? "Broker company name" : "e.g. Call the carrier relations team"});
+      field(fields, kind === "broker" ? "Status on file" : "Status", "status", defaults.status || spec.status[0], {choices:statusChoices});
+      field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:["High","Normal","Low"]});
+      field(fields, "Category", "category", defaults.category, {placeholder:kind === "task" ? "e.g. Phone call" : "e.g. Auto transport"});
+      field(fields, kind === "task" ? "Due date" : "Review or due date", "dueDate", defaults.dueDate, {type:"date"});
+      field(fields, spec.description, "details", defaults.details, {type:"textarea",wide:true});
+      field(fields, "Next action", "nextAction", defaults.nextAction, {type:"textarea",wide:true,rows:2});
+      field(fields, "Contact name, phone, or email", "contact", defaults.contact, {wide:true});
+    }
     if (kind === "task") {
       const parents = records().filter(i => i.kind !== "task" && (!isArchived(i) || (editing && i.id === defaults.parentId)));
       const choices = [["","Standalone follow-up"], ...parents.sort((a,b) => a.title.localeCompare(b.title)).map(i => [i.id, i.title + (isArchived(i) ? " (archived)" : "")])];
       field(fields, "Linked record", "parentId", defaults.parentId, {choices,wide:true});
     }
     const ref = n("details", "ed-more");
-    if (defaults.sourceLabel || defaults.sourceUrl) ref.open = true;
-    ref.append(n("summary", "", "Reference link"));
+    if (defaults.sourceLabel || defaults.sourceUrl || (isCase && (defaults.contact || defaults.details))) ref.open = true;
+    ref.append(n("summary", "", isCase ? "Details, contact and reference" : "Reference link"));
     const group = n("div", "ed-fields");
+    if (isCase) {
+      field(group, "Case details", "details", defaults.details, {type:"textarea",wide:true});
+      field(group, "Contact name, phone, or email", "contact", defaults.contact, {wide:true});
+    }
     field(group, "Reference label", "sourceLabel", defaults.sourceLabel, {wide:true});
     field(group, "Reference URL", "sourceUrl", defaults.sourceUrl, {type:"url",wide:true,placeholder:"https://"});
     ref.append(group);
     form.append(ref);
     const cancel = () => editing ? openRecord(defaults.id) : defaults.parentId ? openRecord(defaults.parentId) : modal.close();
-    const submit = addFooter(form, cancel, editing ? "Save changes" : "Create record");
+    const submit = addFooter(form, cancel, editing ? "Save changes" : isCase ? "Create case" : "Create record");
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (locked) return;
       const values = Object.fromEntries(new FormData(form).entries());
       Object.keys(values).forEach(key => { values[key] = String(values[key]).trim(); });
-      if (!values.title) { showError(error, "Enter a name for this record."); return; }
+      if (!values.title) { showError(error, isCase ? "Enter a case title." : "Enter a name for this record."); return; }
+      if (isCase) {
+        const name = (values.driverName || "").replace(/\s+/g, " ");
+        if (values.caseScope === "driver" && !name) { showError(error, "Enter the driver’s name."); return; }
+        values.driverName = values.caseScope === "driver" ? (driverNames.get(name.toLowerCase()) || name) : "";
+      }
       if (values.sourceUrl && !urlOf(values.sourceUrl)) { showError(error, "Enter a full reference URL beginning with https:// or http://."); return; }
       const payload = {...values, kind, parentId:values.parentId || "", ...(editing ? {version:defaults.version} : {})};
       persist(form,error,submit,{
@@ -731,7 +799,7 @@
     start("", "Add evidence", true);
     const eligible = records().filter(record => !isArchived(record));
     if (!eligible.length) {
-      main.append(n("p", "ed-copy", "Create a broker profile, compliance item, or follow-up to attach evidence to it."));
+      main.append(n("p", "ed-copy", "Create a broker profile, compliance case, or follow-up to attach evidence to it."));
       foot(button("Cancel", () => modal.close()), button("Create record", newMenu, "primary", "plus"));
       return;
     }
@@ -741,7 +809,7 @@
     const selector = field(fields, "Choose a record", "recordId", "", {
       wide: true, required: true, choices: [["", "Select a record"]]
     });
-    for (const [kind, label] of [["broker","Broker profiles"],["compliance","Compliance items"],["task","Follow-ups"]]) {
+    for (const [kind, label] of [["broker","Broker profiles"],["compliance","Compliance cases"],["task","Follow-ups"]]) {
       const subset = eligible.filter(record => record.kind === kind).sort((a,b) => a.title.localeCompare(b.title));
       if (!subset.length) continue;
       const group = n("optgroup");

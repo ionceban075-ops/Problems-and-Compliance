@@ -7,7 +7,7 @@
     overview: ["Overview", "overview"], tasks: ["Follow-ups", "task"], compliance: ["Compliance register", "compliance"],
     brokers: ["Broker portfolios", "broker"], evidence: ["Evidence library", "evidence"]
   };
-  const kinds = {broker:"Broker", compliance:"Compliance", task:"Follow-up"};
+  const kinds = {broker:"Broker", compliance:"Case", task:"Follow-up"};
   const state = {records:[],evidence:[]};
   let loaded = false, loadError = "", requestSequence = 0, toastTimer = 0, menuOpen = false;
   const el = (tag, cls, value) => {
@@ -222,38 +222,147 @@
     info.append(brokerSchedule(r, followUp));
     b.append(brokerMark(r),info,brokerPortfolioBadge(r));return b;
   }
-  function requirementCard(record) {
-    const card = el("button", "result-row");
-    card.type = "button";
-    card.onclick = () => open(record.id);
-    const info = el("span", "row-info");
-    const date = record.dueDate ? "Due " + due(record) : "Unscheduled";
-    info.append(el("strong", "", record.title), el("span", "meta", (record.category || "General") + " · " + date));
-    card.append(info, badge(record.status, tone(record.status)));
-    return card;
+  function caseOwner(record) {
+    return record.caseScope === "driver" ? record.driverName : "Firm";
   }
-  function registerTable(list){
-    if(!list.length)return noRows("No compliance items match this view.");
-    const wrap=el("div","table-scroll");const tab=el("table","register-table");const thead=el("thead");const tr=el("tr");
-    ["Requirement","Category","Due date","Status"].forEach(label=>tr.append(el("th","",label)));thead.append(tr);tab.append(thead);
-    const body=el("tbody");for(const r of list){
-      const row=el("tr","click-row");const title=el("td");title.append(button("record-link",r.title,()=>open(r.id),"document"));
-      const status=el("td");status.append(badge(r.status,tone(r.status)));row.append(title,el("td","category",r.category||"General"),el("td","date",due(r)||"Unscheduled"),status);
-      row.onclick=e=>{if(!e.target.closest("button"))open(r.id);};body.append(row);
-    }tab.append(body);wrap.append(tab);return wrap;
+
+  function caseIsOpen(record) {
+    return record.status !== "Complete" && record.status !== "Not applicable";
   }
-  const sortedComp=(archived=false)=>records("compliance").filter(r=>Boolean(r.archivedAt)===archived).sort((a,b)=> {
-    const priority = {High:0, Normal:1, Low:2};
-    return (priority[a.priority]-priority[b.priority]) ||
-      (a.dueDate||"9999").localeCompare(b.dueDate||"9999") || a.title.localeCompare(b.title);
-  });
+
+  function caseIsUrgent(record, today) {
+    return caseIsOpen(record) && (record.priority === "High" || Boolean(record.dueDate && record.dueDate <= today));
+  }
+
+  function sortedCases(archived = false, today = todayInFL()) {
+    return records("compliance").filter(record => Boolean(record.archivedAt) === archived).sort((a, b) =>
+      Number(caseIsOpen(b)) - Number(caseIsOpen(a)) ||
+      Number(caseIsUrgent(b, today)) - Number(caseIsUrgent(a, today)) ||
+      (a.dueDate || "9999").localeCompare(b.dueDate || "9999") ||
+      a.title.localeCompare(b.title));
+  }
+
+  function caseRow(record, showOwner, today) {
+    const row = el("button", "case-row");
+    row.type = "button";
+    row.onclick = () => open(record.id);
+    const info = el("span", "case-row-info");
+    info.append(el("strong", "", record.title));
+    const meta = [showOwner ? caseOwner(record) : "", record.category].filter(Boolean);
+    if (meta.length) info.append(el("span", "meta", meta.join(" · ")));
+    if (record.nextAction) info.append(el("span", "case-next-action", "Next · " + record.nextAction));
+    const summary = el("span", "case-row-summary");
+    if (record.priority === "High" && caseIsOpen(record)) summary.append(badge("Urgent", "priority-high"));
+    if (record.dueDate) {
+      const overdue = caseIsOpen(record) && record.dueDate < today;
+      const prefix = overdue ? "Overdue · " : "Due ";
+      const date = el("time", overdue ? "case-due overdue" : "case-due", prefix + due(record));
+      date.dateTime = record.dueDate;
+      summary.append(date);
+    }
+    summary.append(badge(record.status, tone(record.status)));
+    row.append(info, summary);
+    return row;
+  }
+
+  function newCase(scope, driverName = "") {
+    window.DeskEditor.newRecord("compliance", {caseScope: scope, driverName});
+  }
+
+  function caseAddButton(scope, name) {
+    const label = name ? "Add case for " + name : scope === "driver" ? "Add driver case" : "Add firm case";
+    return actionIcon("case-add", label, () => newCase(scope, name), "plus");
+  }
+
+  function caseGroup(heading, scope, list, today, allowAdd) {
+    const section = el("section", "panel case-group");
+    const header = el("div", "panel-head");
+    header.append(el("h2", "", heading));
+    if (allowAdd) header.append(caseAddButton(scope));
+    section.append(header);
+    if (!list.length) {
+      section.append(noRows(scope === "driver" ? "No driver cases yet." : "No firm cases yet."));
+    } else if (scope === "firm") {
+      for (const record of list) section.append(caseRow(record, false, today));
+    } else {
+      const drivers = new Map();
+      for (const record of list) {
+        const name = record.driverName.trim();
+        const key = name.replace(/\s+/g, " ").toLowerCase();
+        if (!drivers.has(key)) drivers.set(key, {name, cases: []});
+        drivers.get(key).cases.push(record);
+      }
+      for (const driver of [...drivers.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+        const group = el("section", "driver-case-group");
+        const head = el("div", "driver-case-head");
+        head.append(el("h3", "", driver.name));
+        if (allowAdd) head.append(caseAddButton("driver", driver.name));
+        group.append(head);
+        for (const record of driver.cases) group.append(caseRow(record, false, today));
+        section.append(group);
+      }
+    }
+    return section;
+  }
+
+  function complianceRegister(params) {
+    const filter = params.get("f") || "all";
+    const archived = filter === "archived";
+    const boardView = !archived && params.get("layout") === "board";
+    const today = todayInFL();
+    const cases = sortedCases(archived, today);
+    const statusFilters = {review:"Needs review", progress:"In progress", complete:"Complete"};
+    const end = new Date(today + "T12:00:00Z");
+    end.setUTCDate(end.getUTCDate() + 30);
+    const horizon = end.toISOString().slice(0, 10);
+    const list = cases.filter(record => {
+      if (filter === "drivers") return record.caseScope === "driver";
+      if (filter === "firm") return record.caseScope !== "driver";
+      if (filter === "urgent") return caseIsUrgent(record, today);
+      if (filter === "due") return caseIsOpen(record) && record.dueDate && record.dueDate <= horizon;
+      return !Object.hasOwn(statusFilters, filter) || record.status === statusFilters[filter];
+    });
+
+    pageTitle("Compliance register", "", "New case", () => newCase(filter === "drivers" ? "driver" : "firm"));
+    const toolbar = el("div", "directory-toolbar");
+    toolbar.append(filterbar("compliance", [["all","All cases"],["drivers","Drivers"],["firm","Firm"],["urgent","Urgent"],["archived","Archived"]], filter));
+    if (!archived) {
+      const layout = el("a", "directory-layout-link");
+      layout.href = "/#compliance?f=" + encodeURIComponent(filter) + (boardView ? "" : "&layout=board");
+      layout.append(icon(boardView ? "list" : "overview"), el("span", "", boardView ? "Case list" : "Board view"));
+      toolbar.append(layout);
+    }
+    content.append(toolbar);
+    if (boardView) {
+      const stages = new Map([["wrong","Needs review"],["in_process","In progress"],["done","Complete"]]);
+      content.append(window.DeskBoard.render(list, record => caseRow(record, true, today), "Case progress", undefined, stages));
+    } else if (list.length || ["all","drivers","firm"].includes(filter)) {
+      const drivers = list.filter(record => record.caseScope === "driver");
+      const firm = list.filter(record => record.caseScope !== "driver");
+      if (drivers.length || filter === "all" || filter === "drivers") {
+        content.append(caseGroup("Drivers", "driver", drivers, today, !archived));
+      }
+      if (firm.length || filter === "all" || filter === "firm") {
+        content.append(caseGroup("Firm", "firm", firm, today, !archived));
+      }
+    } else {
+      const message = archived ? "No archived cases." : filter === "urgent" ? "No urgent cases." : "No cases match this view.";
+      content.append(noRows(message));
+    }
+    if (list.length && (filter === "all" || archived)) {
+      const bulk = button("text-btn case-bulk", archived ? "Restore all cases" : "Archive all cases",
+        () => window.DeskEditor.confirmComplianceArchive(list.map(record => record.id), !archived));
+      content.append(bulk);
+    }
+  }
+
   function dashboard(){
     const hero=el("section","hero");const text=el("div","hero-copy");
     const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/Chicago"}).format(new Date());
     text.append(labelIc("hero-date","calendar",date),el("h1","","Problem Solver"),el("p","","Your filings, broker accounts, and next steps in one place."));hero.append(text);content.append(hero);
     const allTasks=followUps().sort(taskSort);
     const tasks=allTasks.filter(r=>r.status!=="Done");
-    const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();
+    const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedCases();
     const activeCount = brokers.filter(broker => matchesBrokerFilter(broker, "active")).length;
     const inactiveCount = brokers.filter(broker => matchesBrokerFilter(broker, "inactive")).length;
     const totalCaption = "of " + brokers.length + (brokers.length === 1 ? " broker portfolio" : " broker portfolios");
@@ -268,7 +377,13 @@
     content.append(taskPanel);
     const split=el("div","split");
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
-    const reg=panel("Compliance register","View all",()=>go("compliance"));reg.append(registerTable(comps.slice(0,4)));
+    const reg=panel("Compliance register","View all",()=>go("compliance"));
+    const caseActions=el("div","case-panel-actions");
+    const registerHead=reg.querySelector(".panel-head");
+    caseActions.append(actionIcon("case-add","New case",()=>newCase("firm"),"plus"), registerHead.querySelector("button"));
+    registerHead.append(caseActions);
+    if(comps.length)for(const record of comps.slice(0,4))reg.append(caseRow(record,true,todayInFL()));
+    else reg.append(noRows("No compliance cases yet."));
     split.append(brokerPanel,reg);content.append(split);
   }
   function pageTitle(name,intro,action,fn,ic="plus"){
@@ -388,30 +503,8 @@
       content.append(window.DeskBoard.renderFollowUps(tasks, taskRow, "Follow-ups", undefined, mainFollowUpTitle));return;
     }
     if(view==="compliance"){
-      pageTitle("Compliance register","Carrier and brokerage requirements, filing evidence, and due dates.","Add requirement",()=>newRecord("compliance"));
-      content.append(filterbar(view,[["all","All items"],["urgent","High priority"],["due","Due within 30 days"],["review","Needs review"],["progress","In progress"],["complete","Complete"],["archived","Archived"]],f));
-      const statusMap={review:"Needs review",progress:"In progress",complete:"Complete"};const today=todayInFL();
-      const end=new Date(today+"T12:00:00Z");end.setUTCDate(end.getUTCDate()+30);
-      const horizon=end.toISOString().slice(0,10);
-      const archived=f==="archived";
-      const filtered=sortedComp(archived).filter(r=>{
-        if(f==="urgent"||f==="due"){
-          if(["Complete","Not applicable"].includes(r.status))return false;
-          return f==="urgent"?isUrgent(r):r.dueDate&&r.dueDate<=horizon;
-        }
-        return !statusMap[f]||r.status===statusMap[f];
-      });if(f==="due")filtered.sort((a,b)=>a.dueDate.localeCompare(b.dueDate));
-      const ids=filtered.map(r=>r.id);
-      const canManage=ids.length>0&&(f==="all"||archived);
-      const box=canManage
-        ? panel(ids.length+(ids.length===1?" requirement":" requirements"),archived?"Restore all":"Archive all",()=>window.DeskEditor.confirmComplianceArchive(ids,!archived))
-        : el("section","panel");
-      if(archived)box.append(ids.length ? registerTable(filtered) : noRows("No archived requirements."));
-      else {
-        if(f==="all"&&!ids.length)box.append(noRows("Your compliance register is empty."));
-        box.append(window.DeskBoard.render(filtered, requirementCard, "Compliance requirements"));
-      }
-      content.append(box);return;
+      complianceRegister(p);
+      return;
     }
     if(view==="evidence"){
       pageTitle("Evidence library","Screenshots, correspondence, documents, and call notes linked to each record.","Add evidence",()=>window.DeskEditor.newEvidence(""));
@@ -466,7 +559,7 @@
   function searchView(p){
     const q=(p.get("q")||"").trim(); search.value=q;pageTitle("Search results",q?'Results for “'+q+'”':"Enter a word or broker name in the search field.");
     const match=(...values)=>q&&values.some(v=>String(v||"").toLowerCase().includes(q.toLowerCase()));
-    const found=state.records.filter(r=>!r.archivedAt&&match(r.title,r.category,r.details,r.status,window.DeskBoard.statusLabel(r.kind,r.status),r.nextAction,r.contact));const evidence=state.evidence.filter(e=>{
+    const found=state.records.filter(r=>!r.archivedAt&&match(r.title,r.category,r.details,r.status,window.DeskBoard.statusLabel(r.kind,r.status),r.nextAction,r.contact,r.driverName));const evidence=state.evidence.filter(e=>{
       const parent=byId(e.recordId);
       return !(parent?.kind==="task"&&parent.archivedAt)&&match(e.title,e.details);
     });
@@ -475,7 +568,7 @@
     box.append(window.DeskBoard.render(found,r=>{
       const b=r.kind==="broker"?brokerLink(r,"result-row"):el("button","result-row");
       if(r.kind!=="broker")b.onclick=()=>open(r.id);
-      const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",kinds[r.kind]+" · "+window.DeskBoard.statusLabel(r.kind,r.status)));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);return b;
+      const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",(r.kind==="compliance"?caseOwner(r)+" case":kinds[r.kind])+" · "+window.DeskBoard.statusLabel(r.kind,r.status)));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);return b;
     }, "Search results"));
     content.append(box);
     if(evidence.length){const box=panel("Matching evidence");evidence.forEach(e=>box.append(evidenceRow(e)));content.append(box);}
