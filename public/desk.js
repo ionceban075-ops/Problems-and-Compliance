@@ -87,7 +87,7 @@
     switch (filter) {
       case "active": return window.DeskBoard.stageOf(broker) === "done";
       case "inactive": return window.DeskBoard.stageOf(broker) === "wrong";
-      case "hold": return Boolean(broker.waitingSince);
+      case "in_process": return window.DeskBoard.stageOf(broker) === "in_process";
       default: return true;
     }
   }
@@ -250,7 +250,7 @@
   function dashboard(){
     const hero=el("section","hero");const text=el("div","hero-copy");
     const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/Chicago"}).format(new Date());
-    text.append(labelIc("hero-date","calendar",date),el("h1","","Compliance overview"),el("p","","Your filings, broker holds, and next steps in one place."));hero.append(text);content.append(hero);
+    text.append(labelIc("hero-date","calendar",date),el("h1","","Compliance overview"),el("p","","Your filings, broker accounts, and next steps in one place."));hero.append(text);content.append(hero);
     const allTasks=followUps().sort(taskSort);
     const tasks=allTasks.filter(r=>r.status!=="Done");
     const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();
@@ -261,7 +261,7 @@
     grid.append(statsCard("Open follow-ups",tasks.length,tasks.filter(isUrgent).length+" high priority","task","orange",()=>go("tasks",{f:"open"})),
       statsCard("Active Brokers",activeCount,totalCaption,"broker","active-broker",()=>go("brokers",{f:"active"})),
       statsCard("Inactive Broker Portfolios",inactiveCount,totalCaption,"broker","inactive-broker",()=>go("brokers",{f:"inactive"})),
-      statsCard("On hold",brokers.filter(broker => matchesBrokerFilter(broker,"hold")).length,"Called and waiting","phone","gold",()=>go("brokers",{f:"hold"})));
+      statsCard("In process",brokers.filter(broker => matchesBrokerFilter(broker,"in_process")).length,totalCaption,"clock","blue",()=>go("brokers",{f:"in_process"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
     taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Overview follow-ups", undefined, mainFollowUpTitle));
@@ -280,7 +280,7 @@
     }return bar;
   }
   const brokerFilters = new Map([
-    ["all", "All brokers"], ["active", "Active"], ["inactive", "Inactive"], ["hold", "On hold"]
+    ["all", "All brokers"], ["active", "Active"], ["inactive", "Inactive"], ["in_process", "In process"]
   ]);
   const brokerStageBadges = {
     wrong: ["Inactive", "hold", "inactive"],
@@ -298,7 +298,7 @@
     const top = el("div", "broker-card-top");
     const badges = el("span", "directory-badges");
     badges.append(brokerPortfolioBadge(broker));
-    if (broker.waitingSince) badges.append(labelIc("directory-status waiting", "phone", "On hold"));
+    if (broker.waitingSince) badges.append(labelIc("directory-status waiting", "phone", "Called and waiting"));
     top.append(brokerMark(broker), badges);
 
     const title = el("h2", "card-title", broker.title);
@@ -317,6 +317,10 @@
   }
 
   function brokerDirectory(params) {
+    if (params.get("f") === "hold") {
+      params.set("f", "in_process");
+      history.replaceState(null, "", location.pathname + location.search + "#brokers?" + params);
+    }
     const requested = params.get("f");
     const filter = brokerFilters.has(requested) ? requested : "all";
     const boardView = params.get("layout") === "board";
@@ -325,9 +329,8 @@
     for (const [key] of brokerFilters) {
       groups.set(key, key === "all" ? brokers : brokers.filter(broker => matchesBrokerFilter(broker, key)));
     }
-    const titles = {all: "All brokers", active: "Active brokers", inactive: "Inactive brokers", hold: "Brokers on hold"};
-    const intro = filter === "hold" ? "Brokers you’ve called and are waiting on for a reply or next step." : "";
-    pageTitle(boardView ? "Broker status board" : titles[filter], intro, "Add broker", () => newRecord("broker"));
+    const titles = {all: "All brokers", active: "Active brokers", inactive: "Inactive brokers", in_process: "Brokers in process"};
+    pageTitle(boardView ? "Broker status board" : titles[filter], "", "Add broker", () => newRecord("broker"));
 
     const toolbar = el("div", "directory-toolbar");
     const tabs = el("nav", "filterbar broker-filter-tabs");
@@ -357,7 +360,7 @@
       for (const broker of list) grid.append(renderCard(broker));
       content.append(grid);
     } else {
-      const empty = {all: "No broker portfolios yet.", active: "No active brokers.", inactive: "No inactive brokers.", hold: "No brokers are waiting after a call."};
+      const empty = {all: "No broker portfolios yet.", active: "No active brokers.", inactive: "No inactive brokers.", in_process: "No brokers are in process."};
       content.append(noRows(empty[filter]));
     }
   }

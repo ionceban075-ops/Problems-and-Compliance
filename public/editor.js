@@ -311,7 +311,7 @@
     label.append(check, document.createTextNode("Called and waiting"));
     value.append(label);
     if (record.waitingSince) {
-      const since = n("span", "broker-call-hold-date", "On hold since " + dateLabel(record.waitingSince, true));
+      const since = n("span", "broker-call-hold-date", "Waiting since " + dateLabel(record.waitingSince, true));
       since.id = check.id + "-date";
       check.setAttribute("aria-describedby", since.id);
       value.append(since);
@@ -332,9 +332,9 @@
         });
         const current = lookup(record.id);
         if (current && result.record.version >= current.version) Object.assign(current, result.record);
-        message = waiting ? "Marked as called and waiting." : "Call hold cleared.";
+        message = waiting ? "Marked as called and waiting." : "Cleared the call follow-up.";
       } catch (err) {
-        message = err.status === 409 ? "This broker changed. Review its current call hold and try again."
+        message = err.status === 409 ? "This broker changed. Review its call follow-up and try again."
           : (err.message === "Failed to fetch" ? "Could not reach the desk. Check your connection and try again." : err.message);
       } finally {
         pendingCallHolds.delete(record.id);
