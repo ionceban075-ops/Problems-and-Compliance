@@ -83,6 +83,15 @@
   const proofList=id=>state.evidence.filter(e=>e.recordId===id);
   const hasProof=id=>proofList(id).some(e=>e.type==="link"||e.type==="file");
   const needsProof=r=>r.kind==="broker"&&["On hold","In review"].includes(r.status)&&!hasProof(r.id);
+  function matchesBrokerFilter(broker, filter) {
+    switch (filter) {
+      case "active": return window.DeskBoard.stageOf(broker) === "done";
+      case "inactive": return window.DeskBoard.stageOf(broker) === "wrong";
+      case "hold": return broker.status === "On hold";
+      case "missing": return needsProof(broker);
+      default: return true;
+    }
+  }
   function todayInFL(){return new Intl.DateTimeFormat("en-CA",{timeZone:"America/Chicago",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
   function due(r){if(!r.dueDate)return "";return new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"}).format(new Date(r.dueDate+"T12:00:00Z"));}
   function isUrgent(r){return r.priority==="High"||(r.dueDate&&r.dueDate<=todayInFL());}
@@ -246,10 +255,13 @@
     const allTasks=followUps().sort(taskSort);
     const tasks=allTasks.filter(r=>r.status!=="Done");
     const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();const gaps=brokers.filter(needsProof);
+    const activeCount = brokers.filter(broker => matchesBrokerFilter(broker, "active")).length;
+    const inactiveCount = brokers.filter(broker => matchesBrokerFilter(broker, "inactive")).length;
+    const totalCaption = "of " + brokers.length + (brokers.length === 1 ? " broker portfolio" : " broker portfolios");
     const grid=el("div","metrics");
     grid.append(statsCard("Open follow-ups",tasks.length,tasks.filter(isUrgent).length+" high priority","task","orange",()=>go("tasks",{f:"open"})),
-      statsCard("Compliance items",comps.length,comps.filter(r=>r.status==="Needs review").length+" need review","compliance","blue",()=>go("compliance")),
-      statsCard("Broker portfolios",brokers.length,brokers.filter(r=>r.status==="On hold").length+" on hold","broker","violet",()=>go("brokers")),
+      statsCard("Active Brokers",activeCount,totalCaption,"broker","active-broker",()=>go("brokers",{f:"active"})),
+      statsCard("Inactive Broker Portfolios",inactiveCount,totalCaption,"broker","inactive-broker",()=>go("brokers",{f:"inactive"})),
       statsCard("Missing proof",gaps.length,gaps.length===1?"Broker needs evidence":"Brokers need evidence","files","gold",()=>go("brokers",{f:"missing"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
@@ -272,8 +284,8 @@
     const f=p.get("f")||"all";
     if(view==="brokers"){
       pageTitle("Broker portfolios","Account status, restriction reasons, and supporting evidence.","Add broker",()=>newRecord("broker"));
-      content.append(filterbar(view,[["all","All brokers"],["hold","On hold"],["missing","Missing proof"],["active","Active"]],f));
-      const list=records("broker").filter(r=>f==="hold"?r.status==="On hold":f==="missing"?needsProof(r):f==="active"?r.status==="Active":true).sort((a,b)=>a.title.localeCompare(b.title));
+      content.append(filterbar(view,[["all","All brokers"],["active","Active"],["inactive","Inactive"],["hold","On hold"],["missing","Missing proof"]],f));
+      const list=records("broker").filter(r=>matchesBrokerFilter(r,f)).sort((a,b)=>a.title.localeCompare(b.title));
       const nextDates=nextBrokerFollowUps();
       const board=window.DeskBoard.render(list,r=>{
         const box=brokerLink(r,"broker-card");const rc=el("div","broker-card-top");rc.append(brokerMark(r),badge(r.status,tone(r.status)));

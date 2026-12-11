@@ -42,6 +42,7 @@ a{color:var(--blue)}[hidden]{display:none!important}
 .stat-top{gap:9px;color:#42516a;font-size:14px;font-weight:700;line-height:1.2;min-height:30px}
 .icon-box{height:33px;width:33px;display:inline-grid;flex:none;place-items:center;border-radius:9px}.icon-box .ico{width:18px;height:18px}
 .icon-box.orange{background:#fff0eb;color:#c05a32}.icon-box.blue{background:#eaf1ff;color:#416ed0}.icon-box.violet{background:#f0ecfb;color:#7555b0}.icon-box.gold{background:#fff5db;color:#9c7424}
+.icon-box.active-broker{background:#e6f5ed;color:#158053}.icon-box.inactive-broker{background:#fcebef;color:#b52f45}
 .stat-value{font-size:37px;letter-spacing:-1.8px;line-height:1.08;margin:11px 0 3px}.stat-caption{font-size:13px;color:#617087;line-height:1.3}
 .split{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:18px}.panel{min-width:0;overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:13px;padding:18px 20px 16px;border-bottom:1px solid var(--line)}
 h2{font-size:19px;line-height:1.2;letter-spacing:-.6px;margin:0}.text-btn{color:#3156bf;white-space:nowrap;font-size:13px;font-weight:700;padding:4px 0}.text-btn:hover,.record-link:hover,.item-link:hover,.card-title:hover{text-decoration:underline;text-underline-offset:3px}

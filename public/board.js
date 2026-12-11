@@ -22,6 +22,7 @@
 
   function stageOf(record) {
     if (recordStages.has(record.workStage)) return record.workStage;
+    if (record.kind === "broker" && record.status === "Closed") return "wrong";
     if (["In review", "In progress"].includes(record.status)) return "in_process";
     if (["Active", "Closed", "Complete", "Not applicable", "Done"].includes(record.status)) return "done";
     return "wrong";
