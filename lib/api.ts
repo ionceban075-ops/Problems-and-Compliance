@@ -48,11 +48,13 @@ interface Evidence {
   createdAt: string;
 }
 
+type StoredEvidence = Evidence & { objectKey: string | null; creationDigest: string | null };
+
 const recordFields = ["id", "kind", "title", "status", "priority", "category", "details", "nextAction", "contact", "dueDate", "parentId", "sourceUrl", "sourceLabel", "updatedAt", "version"] as const;
 const evidenceFields = ["id", "recordId", "title", "type", "url", "details", "createdAt"] as const;
 const mutableFields = recordFields.filter(key => !["id", "kind", "updatedAt", "version"].includes(key));
 const recordColumns = recordFields.join(", ");
-const insertRecordValues = `(${recordColumns}, caseScope, driverName) VALUES (${recordFields.map(() => "?").join(", ")}, ?, ?)`;
+const insertRecordValues = `(${recordColumns}, caseScope, driverName, creationDigest) VALUES (${recordFields.map(() => "?").join(", ")}, ?, ?, ?)`;
 // Older compliance board moves only wrote workStage. Expose that choice everywhere a case is read.
 const readStatus = `CASE WHEN kind = 'compliance' THEN CASE workStage
   WHEN 'wrong' THEN '${complianceStatusByStage.wrong}'
@@ -78,6 +80,23 @@ class InputError extends Error {
 
 function json(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+}
+
+function optionalRequestId(value: unknown) {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new InputError("This save request has an invalid ID.");
+  }
+  return value.toLowerCase();
+}
+
+async function sha256(value: BufferSource) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", value));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function requestDigest(value: unknown) {
+  return sha256(new TextEncoder().encode(JSON.stringify(value)));
 }
 
 function str(input: Input, field: string, max: number, required = false): string {
@@ -179,11 +198,17 @@ async function saveRecord(request: Request, db: D1Database, id?: string) {
     if (!saved) throw new InputError("This record was edited elsewhere. Reload it before saving.", 409);
     return json({ record: saved });
   }
-  const row: WorkspaceRecord = { id: crypto.randomUUID(), ...data, updatedAt, version: 1, archivedAt: null };
+  const requestId = data.kind === "task" ? optionalRequestId(input.requestId) : null;
+  const digest = requestId ? await requestDigest(data) : null;
+  const row: WorkspaceRecord = { id: requestId ? "task-" + requestId : crypto.randomUUID(), ...data, updatedAt, version: 1, archivedAt: null };
   const { caseScope, driverName } = complianceCaseFields(input, data.kind);
-  const saved = await db.prepare(`INSERT INTO records ${insertRecordValues} RETURNING ${readRecordColumns}`)
-    .bind(...recordFields.map(k => row[k]), caseScope, driverName).first<WorkspaceRecord>();
-  return json({ record: saved }, 201);
+  const saved = await db.prepare(`INSERT INTO records ${insertRecordValues} ON CONFLICT(id) DO NOTHING RETURNING ${readRecordColumns}`)
+    .bind(...recordFields.map(k => row[k]), caseScope, driverName, digest).first<WorkspaceRecord>();
+  if (saved) return json({ record: saved }, 201);
+  const original = await db.prepare(`SELECT ${readRecordColumns} FROM records WHERE id = ? AND creationDigest = ?`)
+    .bind(row.id, digest).first<WorkspaceRecord>();
+  if (original) return json({ record: original });
+  throw new InputError("This save request already belongs to a different follow-up.", 409);
 }
 
 async function setWorkStage(request: Request, db: D1Database, id: string) {
@@ -291,41 +316,55 @@ async function saveEvidence(request: Request, env: WorkspaceEnv) {
     if (!entry || typeof entry === "string" || !entry.size) throw new InputError("Choose a file that contains data.");
     if (entry.size > maxFileBytes) throw new InputError("Choose a file up to 15 MiB.", 413);
     file = entry;
-    values = { type: "file", recordId: form.get("recordId"), title: form.get("title") || entry.name, details: form.get("details") };
+    values = { type: "file", recordId: form.get("recordId"), title: form.get("title") || entry.name, details: form.get("details"), requestId: form.get("requestId") };
   } else {
     values = await readJson(request);
   }
   const type = str(values, "type", 12, true);
   if (!(isUpload ? type === "file" : ["link", "note"].includes(type))) throw new InputError("Choose a supported evidence type.");
   const recordId = str(values, "recordId", 128, true);
-  const id = crypto.randomUUID();
+  const requestId = isUpload ? optionalRequestId(values.requestId) : null;
+  const id = requestId ? "file-" + requestId : crypto.randomUUID();
   const row: Evidence = {
     id, recordId, type, title: str(values, "title", 300, true),
     details: str(values, "details", 30000, type === "note"),
     url: type === "link" ? webUrl(values, "url", true) : type === "file" ? "/api/files/" + id : "",
     createdAt: new Date().toISOString(),
   };
+  const bytes = file ? await file.arrayBuffer() : null;
+  const filename = file?.name.slice(-255) ?? null;
+  const digest = requestId && bytes ? await requestDigest([recordId, row.title, row.details, filename, await sha256(bytes)]) : null;
+  const lookup = env.DB.prepare(`SELECT ${evidenceColumns}, objectKey, creationDigest FROM evidence WHERE id = ?`).bind(id);
+  function receipt(stored: StoredEvidence, status: number) {
+    const { creationDigest, objectKey: _objectKey, ...evidence } = stored;
+    if (creationDigest !== digest) throw new InputError("This upload request already belongs to a different attachment.", 409);
+    return json({ evidence }, status);
+  }
+  if (requestId) {
+    const previous = await lookup.first<StoredEvidence>();
+    if (previous) return receipt(previous, 200);
+  }
   const record = await fetchRecord(env.DB, recordId);
   if (record.kind === "task" && record.archivedAt) throw new InputError("Restore the follow-up before adding evidence.", 409);
-  const objectKey = file ? "evidence/" + id : null;
-  if (file && objectKey) await env.BUCKET.put(objectKey, await file.arrayBuffer());
+  // Concurrent retries may put bytes before either D1 insert completes. Each owns its blob until D1 selects a winner.
+  const objectKey = file ? "evidence/" + (requestId ? crypto.randomUUID() : id) : null;
+  if (bytes && objectKey) await env.BUCKET.put(objectKey, bytes);
+  let failure: unknown = new InputError("Restore the follow-up before adding evidence.", 409);
   try {
     const inserted = await env.DB.prepare(
-      `INSERT INTO evidence (${evidenceColumns}, objectKey, filename)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? FROM records WHERE id = ? AND (kind <> 'task' OR archivedAt IS NULL)`
-    ).bind(...evidenceFields.map(k => row[k]), objectKey, file?.name.slice(-255) ?? null, recordId).run();
-    if (!inserted.meta.changes) throw new InputError("Restore the follow-up before adding evidence.", 409);
+      `INSERT INTO evidence (${evidenceColumns}, objectKey, filename, creationDigest)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM records WHERE id = ? AND (kind <> 'task' OR archivedAt IS NULL)
+       ON CONFLICT(id) DO NOTHING`
+    ).bind(...evidenceFields.map(k => row[k]), objectKey, filename, digest, recordId).run();
+    if (inserted.meta.changes) return json({ evidence: row }, 201);
   } catch (error) {
-    if (objectKey) {
-      // A lost D1 acknowledgement may still mean the insert committed. Only
-      // discard a blob when the database confirms that the row is absent.
-      const persisted = await env.DB.prepare("SELECT id FROM evidence WHERE id = ?").bind(id).first();
-      if (persisted) return json({ evidence: row }, 201);
-      await env.BUCKET.delete(objectKey);
-    }
-    throw error;
+    failure = error;
   }
-  return json({ evidence: row }, 201);
+  // Acknowledgements can be lost. Keep any blob referenced by the winning evidence row.
+  const persisted = await lookup.first<StoredEvidence>();
+  if (objectKey && objectKey !== persisted?.objectKey) await env.BUCKET.delete(objectKey);
+  if (persisted) return receipt(persisted, persisted.objectKey === objectKey ? 201 : 200);
+  throw failure;
 }
 
 // Only positively identified raster formats can open inline. All other
