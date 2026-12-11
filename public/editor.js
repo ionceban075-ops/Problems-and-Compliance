@@ -41,6 +41,7 @@
   const records = () => desk().state.records || [];
   const isArchived = record => Boolean(record.archivedAt);
   const lookup = id => records().find(item => item.id === id);
+  const pendingCallHolds = new Set();
   const evidenceFor = id => (desk().state.evidence || []).filter(item => item.recordId === id);
   const n = (tag, cls, text) => {
     const element = document.createElement(tag);
@@ -296,6 +297,63 @@
     container.replaceChildren(page);
   }
 
+  function brokerCallHold(record) {
+    const item = n("div");
+    item.id = "broker-call-follow-up-" + record.id;
+    const value = n("dd", "broker-call-hold");
+    const label = n("label");
+    const check = n("input");
+    check.type = "checkbox";
+    check.id = "broker-call-hold-" + record.id;
+    check.checked = Boolean(record.waitingSince);
+    check.disabled = isArchived(record) || pendingCallHolds.has(record.id);
+    label.htmlFor = check.id;
+    label.append(check, document.createTextNode("Called and waiting"));
+    value.append(label);
+    if (record.waitingSince) {
+      const since = n("span", "broker-call-hold-date", "On hold since " + dateLabel(record.waitingSince, true));
+      since.id = check.id + "-date";
+      check.setAttribute("aria-describedby", since.id);
+      value.append(since);
+    }
+    item.append(n("dt", "", "Call follow-up"), value);
+    check.addEventListener("change", async () => {
+      if (check.disabled || pendingCallHolds.has(record.id)) return;
+      const waiting = check.checked;
+      const hadFocus = document.activeElement === check;
+      pendingCallHolds.add(record.id);
+      check.disabled = true;
+      value.setAttribute("aria-busy", "true");
+      let message;
+      try {
+        const result = await saveChange({
+          path: "/api/records/" + encodeURIComponent(record.id) + "/call-hold", method: "PATCH",
+          options: {headers: {"Content-Type":"application/json"}, body: JSON.stringify({waiting, version:record.version})}
+        });
+        const current = lookup(record.id);
+        if (current && result.record.version >= current.version) Object.assign(current, result.record);
+        message = waiting ? "Marked as called and waiting." : "Call hold cleared.";
+      } catch (err) {
+        message = err.status === 409 ? "This broker changed. Review its current call hold and try again."
+          : (err.message === "Failed to fetch" ? "Could not reach the desk. Check your connection and try again." : err.message);
+      } finally {
+        pendingCallHolds.delete(record.id);
+      }
+      try { await desk().refresh(); }
+      catch {
+        if (!pendingCallHolds.has(record.id)) {
+          document.getElementById(item.id)?.replaceWith(brokerCallHold(lookup(record.id) || record));
+        }
+        message += " Reload the profile to check its current state.";
+      }
+      desk().notice(message);
+      if (hadFocus && document.activeElement === document.body) {
+        document.getElementById(check.id)?.focus({preventScroll:true});
+      }
+    });
+    return item;
+  }
+
   function renderRecordDetails(main, record, nextFollowUp) {
     const {id, kind} = record;
     const broker = kind === "broker";
@@ -313,6 +371,7 @@
       metadata(metadataGrid, "Next follow-up", dateLabel(nextFollowUp?.dueDate) || "No follow-up scheduled");
       metadata(metadataGrid, "Review date", dateLabel(record.dueDate) || "No review scheduled");
       metadata(metadataGrid, "Contact", record.contact || "No contact recorded");
+      metadataGrid.append(brokerCallHold(record));
     } else {
       metadata(metadataGrid, kind === "task" ? "Due date" : "Review or due date", dateLabel(record.dueDate));
       metadata(metadataGrid, "Contact", record.contact);

@@ -326,6 +326,7 @@
   }
 
   function statusLabel(kind, status) {
+    if (kind === "broker" && status === "On hold") return "Restricted";
     return kind === "task" && status === "Open" ? followUpStages.get("wrong") : status;
   }
 

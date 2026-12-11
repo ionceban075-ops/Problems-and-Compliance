@@ -191,7 +191,10 @@ dialog.desk-editor {
 .broker-profile-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px;}
 .broker-profile-body > .ed-tags,.broker-profile-body > .ed-meta,.broker-profile-body > .ed-parent,.broker-profile-body > .ed-source {grid-column:1/-1;}
 .broker-profile-body > .ed-meta,.broker-profile-body > .ed-section,.broker-profile-body > .ed-next {min-width:0;margin:0;padding:18px 20px;border:1px solid var(--ed-line);border-radius:12px;background:white;}
-.broker-profile-body > .ed-meta {grid-template-columns:minmax(120px,1fr) minmax(120px,1fr) minmax(160px,1.5fr);}
+.broker-profile-body > .ed-meta {grid-template-columns:minmax(100px,1fr) minmax(100px,1fr) minmax(140px,1.5fr) minmax(140px,1fr);}
+.broker-call-hold label {display:inline-flex;align-items:center;gap:7px;min-height:26px;cursor:pointer;}
+.broker-call-hold input {width:17px;height:17px;margin:0;accent-color:var(--ed-blue);}
+.broker-call-hold-date {display:block;color:var(--ed-muted);font-size:.83rem;}
 .broker-profile-body > .ed-next {background:#f0f4ff;border-color:#dce5fc;}
 .broker-profile-body .ed-next h2,.broker-profile-body .ed-section h2 {margin:0;color:var(--ed-ink);font-size:1.04rem;font-weight:650;line-height:1.35;}
 .broker-profile-body .ed-next h2 {color:#2545a0;margin-bottom:7px;}

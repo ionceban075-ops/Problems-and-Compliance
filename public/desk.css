@@ -79,3 +79,24 @@ h2{font-size:19px;line-height:1.2;letter-spacing:-.6px;margin:0}.text-btn{color:
 .crumbs{min-width:0}.crumbs strong{overflow:hidden;text-overflow:ellipsis}.crumbs .mobile-nav{flex-shrink:0}
 .broker-crumb{color:inherit;text-underline-offset:3px}.load-state>a.secondary-btn{text-decoration:none;color:var(--ink)}
 @media(max-width:800px){.broker-crumb{display:none}.broker-crumb+.slash{display:none}}
+
+.broker-directory-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;}
+.broker-directory-grid .broker-card {min-width:0;}
+.broker-directory-grid .card-title {overflow-wrap:anywhere;margin-bottom:8px;}
+.broker-directory-grid .card-foot {flex-wrap:wrap;}
+.directory-toolbar,.broker-filter-tabs,.directory-layout-link,.directory-badges,.directory-status,.broker-filter-tabs .tab-btn {display:flex;align-items:center;}
+.directory-toolbar {justify-content:space-between;flex-wrap:wrap;gap:12px;}
+.broker-filter-tabs .tab-btn,.directory-layout-link {gap:7px;text-decoration:none;}
+.directory-count {min-width:1.5em;padding:1px 5px;border-radius:6px;background:#edf1f6;font-size:.8rem;text-align:center;font-variant-numeric:tabular-nums;}
+.tab-btn.selected .directory-count {background:#d5e2ff;}
+.directory-layout-link {min-height:34px;color:#3656a3;font-size:.875rem;font-weight:600;}
+.directory-layout-link:hover {text-decoration:underline;}
+.directory-layout-link .ico,.directory-status .ico {width:15px;height:15px;}
+.directory-badges {justify-content:flex-end;flex-wrap:wrap;gap:5px;}
+.directory-status {gap:4px;padding:4px 8px;border-radius:999px;font-size:.8rem;font-weight:650;line-height:1.25;}
+.directory-status.active {background:#e5f5eb;color:#17653d;}
+.directory-status.inactive {background:#fcebef;color:#9f2940;}
+.directory-status.in-process {background:#e9f0ff;color:#365b9a;}
+.directory-status.waiting {background:#fff1d9;color:#805709;}
+@media(max-width:1050px){.broker-directory-grid {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:640px){.broker-directory-grid {grid-template-columns:minmax(0,1fr);}}
