@@ -476,6 +476,17 @@
     return labelIc("directory-status " + style, iconName, status);
   }
 
+  function brokerNameWithStatus(broker, node) {
+    const [status, , style] = brokerStageBadges[window.DeskBoard.stageOf(broker)];
+    const dot = el("span", "broker-status-dot " + style);
+    dot.title = status;
+    dot.setAttribute("aria-hidden", "true");
+    node.classList.add("broker-name-with-status");
+    node.append(dot, el("span", "", broker.title));
+    if (node.tagName === "A") node.setAttribute("aria-label", broker.title + ", " + status);
+    return node;
+  }
+
   function brokerCard(broker, followUp) {
     const card = brokerLink(broker, "broker-card");
     const top = el("div", "broker-card-top");
@@ -484,7 +495,7 @@
     if (broker.waitingSince) badges.append(labelIc("directory-status waiting", "phone", "Called and waiting"));
     top.append(brokerMark(broker), badges);
 
-    const title = el("h2", "card-title broker-name", broker.title);
+    const title = brokerNameWithStatus(broker, el("h2", "card-title broker-name"));
     const description = el("p", "case-excerpt", broker.details.split("\n")[0]);
     const proofCount = proofList(broker.id).length;
     const proofLabel = hasProof(broker.id)
@@ -504,7 +515,7 @@
     const meta = el("div", "compact-broker-meta");
     meta.append(brokerPortfolioBadge(broker), labelIc("compact-broker-date", "calendar",
       followUp ? "Next follow-up · " + due(followUp) : "No follow-up scheduled"));
-    card.append(el("h2", "broker-name", broker.title), meta);
+    card.append(brokerNameWithStatus(broker, el("h2", "broker-name")), meta);
     return card;
   }
 
@@ -580,8 +591,7 @@
       for (const broker of list) {
         if (layout === "names") {
           const link = brokerLink(broker, "broker-name-link broker-name");
-          link.textContent = broker.title;
-          grid.append(link);
+          grid.append(brokerNameWithStatus(broker, link));
         } else if (layout === "medium") grid.append(compactBrokerCard(broker, nextDates.get(broker.id)));
         else grid.append(renderCard(broker));
       }

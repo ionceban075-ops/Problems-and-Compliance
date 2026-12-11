@@ -90,6 +90,11 @@ h2{font-size:19px;line-height:1.2;letter-spacing:-.6px;margin:0}.text-btn{color:
 .broker-view-control select {max-width:100%;min-height:38px;padding:6px 9px;border:1px solid #c6d1df;border-radius:7px;background:white;color:var(--ink);font:inherit;cursor:pointer;}
 .broker-name-list {display:grid;grid-template-columns:minmax(0,1fr);background:white;border:1px solid var(--line);border-radius:10px;}
 .broker-name-link {display:block;padding:13px 17px;min-height:44px;color:var(--ink);font-size:1rem;font-weight:750;line-height:1.35;text-decoration:none;}
+.broker-name-with-status {display:flex;align-items:center;gap:10px;min-width:0;}
+.broker-status-dot {display:inline-block;flex:0 0 13px;width:13px;height:13px;border-radius:50%;background:currentColor;box-shadow:0 0 0 2px color-mix(in srgb,currentColor 15%,transparent);}
+.broker-status-dot.inactive {color:#cb384b;}
+.broker-status-dot.in-process {color:#2864ca;}
+.broker-status-dot.active {color:#158053;}
 .broker-name-link + .broker-name-link {border-top:1px solid var(--line);}
 .broker-name-link:first-child {border-radius:9px 9px 0 0;}
 .broker-name-link:last-child {border-radius:0 0 9px 9px;}
