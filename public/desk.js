@@ -4,7 +4,7 @@
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "true";
   const views = {
-    overview: ["Overview", "overview"], tasks: ["Follow-ups", "task"], compliance: ["Compliance register", "compliance"],
+    overview: ["Main", "overview"], tasks: ["Follow-ups", "task"], compliance: ["Compliance register", "compliance"],
     brokers: ["Broker portfolios", "broker"], evidence: ["Evidence library", "evidence"]
   };
   const kinds = {broker:"Broker", compliance:"Case", task:"Follow-up"};
@@ -105,7 +105,7 @@
     m.classList.add("custom");m.textContent=initials;return m;
   }
   const nav=el("aside","rail");nav.setAttribute("aria-label","Workspace navigation");
-  const brand=el("a","brand");brand.href="/#overview";brand.setAttribute("aria-label","Fils Auto Shipping overview");
+  const brand=el("a","brand");brand.href="/#overview";brand.setAttribute("aria-label","Fils Auto Shipping main page");
   const logo=el("img","brand-art");logo.src="/favicon.svg";logo.alt="";
   const brandText=el("span","brand-type");brandText.append(el("b","","FILS"),el("span","","AUTO SHIPPING"));brand.append(logo,brandText);
   nav.append(brand,el("p","nav-caption","WORKSPACE"));
@@ -122,7 +122,7 @@
   const top=el("header","topbar");
   const crumbs=el("div","crumbs");const mobile=actionIcon("mobile-nav","Open navigation",()=>{menuOpen=true;nav.classList.add("visible");scrim.hidden=false;mobile.setAttribute("aria-expanded","true");},"menu");
   mobile.setAttribute("aria-expanded","false");
-  const currentLabel=el("strong","","Overview");
+  const currentLabel=el("strong","","Main");
   const brokerCrumb=el("a","broker-crumb","Broker portfolios");
   brokerCrumb.href="/#brokers";
   const brokerSlash=el("span","slash","/");
@@ -373,7 +373,7 @@
       statsCard("In process",brokers.filter(broker => matchesBrokerFilter(broker,"in_process")).length,totalCaption,"clock","blue",()=>go("brokers",{f:"in_process"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
-    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Overview follow-ups", undefined, mainFollowUpTitle));
+    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Main follow-ups", undefined, mainFollowUpTitle));
     content.append(taskPanel);
     const split=el("div","split");
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
