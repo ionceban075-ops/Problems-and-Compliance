@@ -10,7 +10,7 @@
   gap: 14px;
 }
 .work-lane {
-  --stage-accent: #b75139;
+  --stage-accent: #cb384b;
   min-width: 0;
   min-height: 145px;
   padding: 12px;
@@ -18,8 +18,8 @@
   border-radius: 12px;
   background: #eef2f6;
 }
-.work-lane[data-stage="in_process"] { --stage-accent: #3667b4; }
-.work-lane[data-stage="done"] { --stage-accent: #348364; }
+.work-lane[data-stage="in_process"] { --stage-accent: #2864ca; }
+.work-lane[data-stage="done"] { --stage-accent: #158053; }
 .work-lane-head {
   display: flex;
   align-items: center;
@@ -28,11 +28,12 @@
 }
 .work-lane-head::before {
   content: "";
-  flex: 0 0 8px;
-  width: 8px;
-  height: 8px;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   background: var(--stage-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-accent) 15%, transparent);
 }
 .work-board .work-lane-title {
   margin: 0;

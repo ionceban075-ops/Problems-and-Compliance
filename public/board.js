@@ -2,9 +2,9 @@
   "use strict";
 
   const stages = new Map([
-    ["wrong", "What’s wrong"],
+    ["wrong", "Inactive"],
     ["in_process", "In process"],
-    ["done", "Done"]
+    ["done", "Active"]
   ]);
   const pending = new Set();
 
