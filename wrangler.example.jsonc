@@ -1,0 +1,10 @@
+{
+  "name": "compliance-desk",
+  "main": "dist/worker.mjs",
+  "compatibility_date": "2026-05-15",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {"ACCESS_AUD":"REPLACE_WITH_TEAM_ACCESS_APPLICATION_AUDIENCE"},
+  "d1_databases": [{"binding":"DB","database_name":"REPLACE_WITH_DATABASE_NAME","database_id":"REPLACE_WITH_DATABASE_ID","migrations_dir":"drizzle"}],
+  "r2_buckets": [{"binding":"BUCKET","bucket_name":"REPLACE_WITH_PRIVATE_BUCKET_NAME"}]
+}
