@@ -9,6 +9,8 @@ const statuses = {
   task: ["Open", "In progress", "Done"],
 } as const;
 
+const taskStatusByStage = { wrong: "Open", in_process: "In progress", done: "Done" } as const;
+type WorkStage = keyof typeof taskStatusByStage;
 type Kind = keyof typeof statuses;
 type Input = Record<string, unknown>;
 
@@ -28,6 +30,8 @@ interface WorkspaceRecord {
   sourceLabel: string;
   updatedAt: string;
   version: number;
+  archivedAt?: string | null;
+  workStage?: WorkStage;
 }
 
 interface Evidence {
@@ -44,6 +48,11 @@ const recordFields = ["id", "kind", "title", "status", "priority", "category", "
 const evidenceFields = ["id", "recordId", "title", "type", "url", "details", "createdAt"] as const;
 const mutableFields = recordFields.filter(key => !["id", "kind", "updatedAt", "version"].includes(key));
 const recordColumns = recordFields.join(", ");
+// Existing records follow their account or action status until moved on the board.
+const readRecordColumns = recordColumns + `, archivedAt, COALESCE(workStage, CASE
+  WHEN status IN ('In review', 'In progress') THEN 'in_process'
+  WHEN status IN ('Active', 'Closed', 'Complete', 'Not applicable', 'Done') THEN 'done'
+  ELSE 'wrong' END) AS workStage`;
 const evidenceColumns = evidenceFields.join(", ");
 const maxFileBytes = 15 * 1024 * 1024;
 
@@ -113,7 +122,7 @@ async function readJson(request: Request): Promise<Input> {
 }
 
 async function fetchRecord(db: D1Database, id: string) {
-  const result = await db.prepare(`SELECT ${recordColumns} FROM records WHERE id = ?`).bind(id).first<WorkspaceRecord>();
+  const result = await db.prepare(`SELECT ${readRecordColumns} FROM records WHERE id = ?`).bind(id).first<WorkspaceRecord>();
   if (!result) throw new InputError("This record could not be found.", 404);
   return result;
 }
@@ -135,15 +144,62 @@ async function saveRecord(request: Request, db: D1Database, id?: string) {
     const bindings = mutableFields.map(k => data[k as keyof typeof data]);
     const saved = await db.prepare(
       `UPDATE records SET ${mutableFields.map(k => k + " = ?").join(", ")}, updatedAt = ?, version = version + 1
-       WHERE id = ? AND version = ? RETURNING ${recordColumns}`
+       WHERE id = ? AND version = ? RETURNING ${readRecordColumns}`
     ).bind(...bindings, updatedAt, id, version).first<WorkspaceRecord>();
     if (!saved) throw new InputError("This record was edited elsewhere. Reload it before saving.", 409);
     return json({ record: saved });
   }
-  const row: WorkspaceRecord = { id: crypto.randomUUID(), ...data, updatedAt, version: 1 };
-  await db.prepare(`INSERT INTO records (${recordColumns}) VALUES (${recordFields.map(() => "?").join(", ")})`)
-    .bind(...recordFields.map(k => row[k])).run();
-  return json({ record: row }, 201);
+  const row: WorkspaceRecord = { id: crypto.randomUUID(), ...data, updatedAt, version: 1, archivedAt: null };
+  const saved = await db.prepare(`INSERT INTO records (${recordColumns}) VALUES (${recordFields.map(() => "?").join(", ")}) RETURNING ${readRecordColumns}`)
+    .bind(...recordFields.map(k => row[k])).first<WorkspaceRecord>();
+  return json({ record: saved }, 201);
+}
+
+async function setWorkStage(request: Request, db: D1Database, id: string) {
+  const input = await readJson(request);
+  const kind = str(input, "kind", 20, true);
+  if (!Object.hasOwn(statuses, kind)) throw new InputError("Select a record type.");
+  const stage = str(input, "workStage", 20, true);
+  if (!Object.hasOwn(taskStatusByStage, stage)) throw new InputError("Choose a workflow column.");
+  const version = input.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new InputError("Reload the record before moving it.", 409);
+  }
+
+  const current = await fetchRecord(db, id);
+  if (current.kind !== kind) throw new InputError("This record has a different type.");
+  if (current.archivedAt) throw new InputError("Restore the archived record before moving it.", 409);
+  if (current.workStage === stage) return json({ record: current });
+  if (current.version !== version) throw new InputError("This record changed. Reload it before moving it.", 409);
+
+  // Follow-up completion also drives due dates and completion controls.
+  // A broker or requirement keeps its underlying business status when moved.
+  const task = kind === "task";
+  const saved = await db.prepare(
+    `UPDATE records SET workStage = ?, status = ?, updatedAt = ?, version = version + 1
+     WHERE id = ? AND version = ? AND archivedAt IS NULL RETURNING ${readRecordColumns}`
+  ).bind(task ? null : stage, task ? taskStatusByStage[stage as WorkStage] : current.status,
+    new Date().toISOString(), id, version).first<WorkspaceRecord>();
+  if (saved) return json({ record: saved });
+  const latest = await fetchRecord(db, id);
+  if (!latest.archivedAt && latest.workStage === stage) return json({ record: latest });
+  throw new InputError("This record changed. Reload it before moving it.", 409);
+}
+
+async function setComplianceArchive(request: Request, db: D1Database) {
+  const { ids, archived } = await readJson(request);
+  if (typeof archived !== "boolean" || !Array.isArray(ids) ||
+      !ids.every(id => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+    throw new InputError("Select compliance records and an archive action.");
+  }
+  const updatedAt = new Date().toISOString();
+  const oldState = archived ? "IS NULL" : "IS NOT NULL";
+  const result = await db.prepare(
+    `UPDATE records SET archivedAt = ?, updatedAt = ?, version = version + 1
+     WHERE kind = 'compliance' AND archivedAt ${oldState}
+       AND id IN (SELECT value FROM json_each(?))`
+  ).bind(archived ? updatedAt : null, updatedAt, JSON.stringify(ids)).run();
+  return json({ changed: result.meta.changes });
 }
 
 async function saveEvidence(request: Request, env: WorkspaceEnv) {
@@ -235,11 +291,14 @@ export async function handleApi(request: Request, env: WorkspaceEnv): Promise<Re
     const path = url.pathname;
     if (path === "/api/workspace" && request.method === "GET") {
       const [records, evidence] = await env.DB.batch([
-        env.DB.prepare(`SELECT ${recordColumns} FROM records ORDER BY rowid`),
+        env.DB.prepare(`SELECT ${readRecordColumns} FROM records ORDER BY rowid`),
         env.DB.prepare(`SELECT ${evidenceColumns} FROM evidence ORDER BY createdAt DESC, rowid DESC`),
       ]);
       return json({ records: records.results, evidence: evidence.results });
     }
+    if (path === "/api/compliance/archive" && request.method === "POST") return await setComplianceArchive(request, env.DB);
+    const stage = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/stage$/.exec(path);
+    if (stage && request.method === "PATCH") return await setWorkStage(request, env.DB, stage[1]);
     if (path === "/api/records" && request.method === "POST") return await saveRecord(request, env.DB);
     const record = /^\/api\/records\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (record && request.method === "PUT") return await saveRecord(request, env.DB, record[1]);
