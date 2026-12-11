@@ -306,7 +306,20 @@
     }
     if (broker) {
       tasks.classList.add("broker-work-board");
-      tasks.append(window.DeskBoard.render(followups, taskCard, "Broker follow-ups"));
+      tasks.append(window.DeskBoard.render(followups, taskCard, "Broker follow-ups", async (stage, title) => {
+        const status = {wrong: "Open", in_process: "In progress", done: "Done"}[stage];
+        await saveChange({
+          path: "/api/records", method: "POST",
+          options: {headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({kind: "task", parentId: record.id, title, status})}
+        });
+        try {
+          await desk().refresh();
+          desk().notice("Follow-up added.");
+        } catch {
+          desk().notice("Follow-up saved. Reload to see it on the board.");
+        }
+      }));
     } else {
       if (!followups.length) tasks.append(n("p", "ed-empty", "No follow-ups linked yet."));
       for (const child of followups) tasks.append(taskCard(child));
@@ -395,6 +408,17 @@
     error.focus();
   }
 
+  async function saveChange(req) {
+    const response = await fetch(req.path, {method: req.method, ...req.options});
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const err = new Error(result.error || "Could not save this change. Try again.");
+      err.status = response.status;
+      throw err;
+    }
+    return result;
+  }
+
   async function persist(form, error, submit, req, after) {
     if (locked) return;
     locked = true;
@@ -406,13 +430,7 @@
     activeControls.forEach(control => { control.disabled = true; });
     let result;
     try {
-      const response = await fetch(req.path, {method: req.method, ...req.options});
-      result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const err = new Error(result.error || "Could not save this change. Try again.");
-        err.status = response.status;
-        throw err;
-      }
+      result = await saveChange(req);
       try { await desk().refresh(); }
       catch {
         modal.close();

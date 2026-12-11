@@ -400,6 +400,8 @@
     }else if(view==="overview")dashboard();else if(view==="search")searchView(param);else listView(view,param);
   }
   addEventListener("hashchange",()=>{render();window.scrollTo(0,0);});
-  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&loaded&&!document.querySelector("dialog[open]"))refresh().catch(()=>{});});
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible"&&loaded&&!document.querySelector("dialog[open], .work-quick-add"))refresh().catch(()=>{});
+  });
   render();refresh().catch(()=>{});
 })();

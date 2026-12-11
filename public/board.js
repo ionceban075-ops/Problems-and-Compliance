@@ -22,10 +22,91 @@
     return "wrong";
   }
 
-  function render(records, renderCard, label = "Work stages") {
+  function quickAdd(board, label, onAdd) {
+    const form = element("form", "work-quick-add");
+    const input = element("input");
+    input.type = "text";
+    input.placeholder = "Follow-up title";
+    input.required = true;
+    input.maxLength = 240;
+    const error = element("p", "work-quick-error");
+    error.setAttribute("role", "alert");
+    const actions = element("div", "work-quick-actions");
+    const submit = element("button", "primary-btn", "Add");
+    submit.type = "submit";
+    const cancel = element("button", "secondary-btn", "Cancel");
+    cancel.type = "button";
+    actions.append(submit, cancel);
+    form.append(input, error, actions);
+    let trigger;
+    let stage;
+
+    function close() {
+      form.remove();
+      form.reset();
+      error.textContent = "";
+      trigger.setAttribute("aria-expanded", "false");
+    }
+    cancel.addEventListener("click", () => {
+      close();
+      trigger.focus();
+    });
+    form.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !submit.disabled) {
+        event.preventDefault();
+        cancel.click();
+      }
+    });
+    input.addEventListener("input", () => {
+      input.setCustomValidity("");
+      error.textContent = "";
+    });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const title = input.value.trim();
+      if (!title || title.length > input.maxLength) {
+        input.setCustomValidity("Enter a follow-up title of up to 240 characters.");
+        input.reportValidity();
+        return;
+      }
+      error.textContent = "";
+      submit.disabled = cancel.disabled = input.disabled = true;
+      submit.textContent = "Saving…";
+      try {
+        await onAdd(stage, title);
+        close();
+        if (document.activeElement === document.body || board.contains(document.activeElement)) {
+          const current = Array.from(document.querySelectorAll(".work-board")).find(node => node.getAttribute("aria-label") === label);
+          current?.querySelector('[data-stage="' + stage + '"] .work-lane-add')?.focus({preventScroll:true});
+        }
+      } catch (err) {
+        error.textContent = err.message || "Could not add the follow-up. Try again.";
+      } finally {
+        submit.disabled = cancel.disabled = input.disabled = false;
+        submit.textContent = "Add";
+        if (form.isConnected && document.activeElement === document.body) input.focus();
+      }
+    });
+    return (button, key) => {
+      if (submit.disabled) return;
+      trigger?.setAttribute("aria-expanded", "false");
+      stage = key;
+      trigger = button;
+      trigger.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-label", "Follow-up title for " + stages.get(stage));
+      input.setCustomValidity("");
+      error.textContent = "";
+      trigger.parentElement.after(form);
+      input.focus();
+    };
+  }
+
+  function render(records, renderCard, label = "Work stages", onAdd) {
     const board = element("div", "work-board");
     board.setAttribute("role", "group");
     board.setAttribute("aria-label", label);
+    const openComposer = onAdd ? quickAdd(board, label, onAdd) : null;
     const grid = element("div", "work-board-grid");
     board.append(grid);
     const byId = new Map(records.map(record => [record.id, record]));
@@ -42,6 +123,15 @@
       const title = element("h3", "work-lane-title", name);
       title.tabIndex = -1;
       header.append(title, element("span", "work-lane-count", String(count)));
+      if (openComposer) {
+        const add = element("button", "work-lane-add", "+");
+        add.type = "button";
+        add.title = "Add follow-up to " + name;
+        add.setAttribute("aria-label", add.title);
+        add.setAttribute("aria-expanded", "false");
+        add.addEventListener("click", () => openComposer(add, key));
+        header.append(add);
+      }
       const cards = element("div", "work-lane-cards");
       if (count === 0) cards.append(element("p", "work-lane-empty", "No items"));
       lane.append(header, cards);
