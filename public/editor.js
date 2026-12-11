@@ -286,7 +286,10 @@
     back.href = "/#brokers";
     const header = n("header", "page-title broker-profile-title");
     const heading = n("h1", "", record.title);
-    header.append(heading, button("Edit record", () => recordForm("broker", record, true), "primary", "edit"));
+    const actions = n("div", "broker-profile-actions");
+    actions.append(window.DeskBoard.brokerStatusControl(record),
+      button("Edit record", () => recordForm("broker", record, true), "primary", "edit"));
+    header.append(heading, actions);
     const body = n("div", "broker-profile-body");
     renderRecordDetails(body, record, nextFollowUp);
     page.append(back, header, body);
@@ -298,7 +301,8 @@
     const broker = kind === "broker";
     const tags = n("div", "ed-tags");
     const statusClass = ["Complete","Done","Active"].includes(record.status) ? " ed-good" : ["On hold","Needs review"].includes(record.status) ? " ed-review" : "";
-    tags.append(n("span", "ed-tag" + statusClass, window.DeskBoard.statusLabel(record.kind, record.status)));
+    const status = window.DeskBoard.statusLabel(kind, record.status);
+    tags.append(n("span", "ed-tag" + statusClass, broker ? "Status on file · " + status : status));
     if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", kind === "task" ? "In trash" : "Archived"));
     if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
@@ -608,7 +612,7 @@
     form.append(fields);
     field(fields, spec.title, "title", defaults.title, {required:true,wide:true,maxLength:240, placeholder:kind === "broker" ? "Broker company name" : kind === "task" ? "e.g. Call the carrier relations team" : "e.g. Confirm annual registration"});
     const statusChoices = spec.status.map(status => [status, window.DeskBoard.statusLabel(kind, status)]);
-    field(fields, "Status", "status", defaults.status || spec.status[0], {choices:statusChoices});
+    field(fields, kind === "broker" ? "Status on file" : "Status", "status", defaults.status || spec.status[0], {choices:statusChoices});
     field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:["High","Normal","Low"]});
     field(fields, "Category", "category", defaults.category, {placeholder:kind === "compliance" ? "e.g. Operating authority" : kind === "task" ? "e.g. Phone call" : "e.g. Auto transport"});
     field(fields, kind === "task" ? "Due date" : "Review or due date", "dueDate", defaults.dueDate, {type:"date"});

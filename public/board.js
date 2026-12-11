@@ -28,6 +28,73 @@
     return "wrong";
   }
 
+  function stageSelect(record, stages, className) {
+    const select = element("select", className);
+    for (const [value, name] of stages) {
+      const option = element("option", "", name);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = stageOf(record);
+    return select;
+  }
+
+  async function saveStage(record, stage) {
+    const desk = window.Desk;
+    const response = await fetch("/api/records/" + encodeURIComponent(record.id) + "/stage", {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({kind: record.kind, workStage: stage, version: record.version})
+    });
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status === 409) await desk.refresh();
+      throw Error(result.error || "The status could not be saved.");
+    }
+    Object.assign(record, result.record);
+    try {
+      await desk.refresh();
+    } catch {
+      throw Error("Status saved. Reload the workspace to see the update.");
+    }
+  }
+
+  function brokerStatusControl(record) {
+    const control = element("div", "portfolio-status");
+    const label = element("label", "", "Portfolio status");
+    const picker = element("span", "portfolio-status-picker");
+    const select = stageSelect(record, recordStages, "portfolio-status-select");
+    select.id = "portfolio-status-" + record.id;
+    label.htmlFor = select.id;
+    picker.dataset.stage = select.value;
+    select.disabled = Boolean(record.archivedAt);
+    picker.append(select);
+    control.append(label, picker);
+
+    select.addEventListener("change", async () => {
+      const stage = select.value;
+      if (select.disabled || stage === stageOf(record)) return;
+      const hadFocus = document.activeElement === select;
+      select.disabled = true;
+      control.setAttribute("aria-busy", "true");
+      try {
+        await saveStage(record, stage);
+        window.Desk.notice("Portfolio set to " + recordStages.get(stage) + ".");
+      } catch (error) {
+        window.Desk.notice(error.message || "The portfolio status could not be saved.");
+      } finally {
+        select.value = stageOf(record);
+        picker.dataset.stage = select.value;
+        select.disabled = Boolean(record.archivedAt);
+        control.removeAttribute("aria-busy");
+        if (hadFocus && document.activeElement === document.body) {
+          document.getElementById(select.id)?.focus({preventScroll: true});
+        }
+      }
+    });
+    return control;
+  }
+
   function quickAdd(board, label, onAdd, stages) {
     const form = element("form", "work-quick-add");
     const input = element("input");
@@ -160,14 +227,8 @@
       grip.title = "Drag to another column";
       const move = element("label", "work-card-move");
       move.append(element("span", "", "Move"));
-      const select = element("select", "work-stage-select");
+      const select = stageSelect(record, stages, "work-stage-select");
       select.setAttribute("aria-label", "Move " + displayTitle + " to a stage");
-      for (const [key, name] of stages) {
-        const opt = element("option", "", name);
-        opt.value = key;
-        select.append(opt);
-      }
-      select.value = stageOf(record);
       move.append(select);
       controls.append(grip, move);
       card.append(body, controls);
@@ -184,19 +245,7 @@
       select.disabled = true;
       const desk = window.Desk;
       try {
-        const response = await fetch("/api/records/" + encodeURIComponent(record.id) + "/stage", {
-          method: "PATCH",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({kind: record.kind, workStage: stage, version: record.version})
-        });
-        const result = await response.json();
-        if (!response.ok) {
-          if (response.status === 409) await desk.refresh();
-          throw Error(result.error || "The stage could not be saved.");
-        }
-        // Keep the confirmed update visible even if the subsequent workspace refresh fails.
-        Object.assign(record, result.record);
-        await desk.refresh();
+        await saveStage(record, stage);
         desk.notice("Moved " + titleOf(record) + " to " + stages.get(stage) + ".");
       } catch (err) {
         desk.notice(err.message || "The stage could not be saved. Try again.");
@@ -280,5 +329,5 @@
     return kind === "task" && status === "Open" ? followUpStages.get("wrong") : status;
   }
 
-  window.DeskBoard = {render, renderFollowUps, stageOf, statusLabel};
+  window.DeskBoard = {render, renderFollowUps, stageOf, statusLabel, brokerStatusControl};
 })();

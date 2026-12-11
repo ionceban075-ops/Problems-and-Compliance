@@ -176,7 +176,16 @@ dialog.desk-editor {
 .broker-profile-page {width:100%;min-width:0;}
 .broker-return {display:inline-flex;align-items:center;min-height:32px;color:var(--ed-blue);font-size:.9rem;font-weight:600;text-decoration:none;}
 .broker-return:hover {text-decoration:underline;}
-.broker-profile-title {padding:8px 0 18px;}
+.broker-profile-title {padding:8px 0 18px;flex-wrap:wrap;}
+.broker-profile-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px;}
+.portfolio-status {display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.portfolio-status label {font-size:.9rem;font-weight:600;color:var(--ed-ink);}
+.portfolio-status-picker {position:relative;display:inline-flex;}
+.portfolio-status-picker::before {content:"";position:absolute;left:12px;top:50%;transform:translateY(-50%);width:10px;height:10px;border-radius:50%;background:#cb384b;pointer-events:none;}
+.portfolio-status-picker[data-stage="in_process"]::before {background:#2864ca;}
+.portfolio-status-picker[data-stage="done"]::before {background:#158053;}
+.portfolio-status-picker::after {content:"";position:absolute;right:13px;top:50%;width:6px;height:6px;border:solid #526177;border-width:0 1.5px 1.5px 0;transform:translateY(-70%) rotate(45deg);pointer-events:none;}
+.portfolio-status-select {appearance:none;min-height:38px;padding:7px 32px 7px 29px;border:1px solid #cbd4df;border-radius:8px;background:white;color:var(--ed-ink);cursor:pointer;}
 .broker-profile-title h1 {margin:0;overflow-wrap:anywhere;}
 .broker-profile-title .ed-button {flex-shrink:0;}
 .broker-profile-body {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px;}
