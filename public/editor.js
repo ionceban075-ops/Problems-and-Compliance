@@ -201,9 +201,10 @@
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
       else {
         const sameCard = brokerId && openerId && document.querySelector('.work-card[data-record-id="' + CSS.escape(openerId) + '"] .broker-followups-card');
+        const otherGroup = brokerId && document.querySelector('.broker-followups-card[data-broker-id="' + CSS.escape(brokerId) + '"]');
         const remaining = brokerId && linkedFollowUps(brokerId).find(task => document.querySelector('.work-card[data-record-id="' + CSS.escape(task.id) + '"] .task-body'));
         const task = remaining && document.querySelector('.work-card[data-record-id="' + CSS.escape(remaining.id) + '"] .task-body');
-        const button = sameCard || task || document.querySelector("main button, main a[href], nav button, nav a[href]");
+        const button = sameCard || task || otherGroup || document.querySelector("main button, main a[href], nav button, nav a[href]");
         button?.focus({preventScroll:true});
       }
       previousFocus = null;

@@ -4,8 +4,8 @@
   if (!root || root.dataset.ready) return;
   root.dataset.ready = "true";
   const views = {
-    overview: ["Main", "overview"], tasks: ["Follow-ups", "task"], compliance: ["Compliance register", "compliance"],
-    brokers: ["Broker portfolios", "broker"], evidence: ["Evidence library", "evidence"]
+    overview: ["Main", "overview"], tasks: ["Follow-ups", "task"], brokers: ["Broker portfolios", "broker"],
+    compliance: ["Compliance register", "compliance"], evidence: ["Evidence library", "evidence"]
   };
   const kinds = {broker:"Broker", compliance:"Case", task:"Follow-up"};
   const state = {records:[],evidence:[]};
@@ -203,50 +203,45 @@
     const card = el("button", "broker-followups-card");
     card.type = "button";
     card.setAttribute("aria-haspopup", "dialog");
-    const countText = group.remaining + (group.remaining === 1 ? " task remaining" : " tasks remaining");
+    const stageText = {wrong:"to do", in_process:"in progress", done:"done"}[group.workStage];
+    const countText = group.tasks.length + " tasks " + stageText;
     card.setAttribute("aria-label", group.title + ", " + countText + ". View follow-ups");
-    card.onclick = () => window.DeskEditor.openBrokerFollowUps(group.id);
-    const count = el("span", "followup-count" + (group.remaining ? " outstanding" : ""), String(group.remaining));
+    card.dataset.brokerId = group.brokerId;
+    card.onclick = () => window.DeskEditor.openBrokerFollowUps(group.brokerId);
+    const count = el("span", "followup-count" + (group.workStage !== "done" ? " outstanding" : ""), String(group.tasks.length));
     count.title = countText;
     card.append(el("strong", "broker-followups-name broker-name", group.title), count);
-    const next = group.firstTask;
+    const next = group.tasks[0];
     card.append(el("span", "broker-followups-action", next.title));
     if (next.dueDate) card.append(el("span", "broker-followups-date", "Due " + due(next)));
+    card.append(el("span", "broker-followups-open", "View tasks"));
     return card;
   }
 
   function mainTaskBoard(visibleTasks, label) {
     const brokers = new Map(records("broker").map(broker => [broker.id, broker]));
     const groups = new Map();
-    for (const task of followUps()) {
-      const broker = brokers.get(task.parentId);
-      if (!broker) continue;
-      if (!groups.has(broker.id)) {
-        groups.set(broker.id, {kind: "follow-up-group", id: broker.id, title: broker.title,
-          total: 0, remaining: 0, workStage: "done", firstTask: null});
-      }
-      const group = groups.get(broker.id);
-      group.total++;
-      if (task.status !== "Done") group.remaining++;
-    }
     const cards = [];
     for (const task of visibleTasks) {
-      const group = groups.get(task.parentId);
-      if (!group || group.total < 2) {
+      const broker = brokers.get(task.parentId);
+      if (!broker) {
         cards.push(task);
         continue;
       }
-      if (!group.firstTask) {
-        group.firstTask = task;
+      const stage = window.DeskBoard.stageOf(task);
+      const id = broker.id + ":" + stage;
+      if (!groups.has(id)) {
+        const group = {kind:"follow-up-group", id, title:broker.title, brokerId:broker.id, workStage:stage, tasks:[]};
+        groups.set(id, group);
         cards.push(group);
       }
-      const stage = window.DeskBoard.stageOf(task);
-      if (stage === "in_process" || group.workStage === "done") group.workStage = stage;
+      groups.get(id).tasks.push(task);
     }
     const isTask = card => card.kind === "task";
-    return window.DeskBoard.renderFollowUps(cards,
+    const visibleCards = cards.map(card => !isTask(card) && card.tasks.length === 1 ? card.tasks[0] : card);
+    return window.DeskBoard.renderFollowUps(visibleCards,
       (card, title) => isTask(card) ? taskRow(card, title) : brokerFollowUpCard(card),
-      label, undefined, card => isTask(card) ? mainFollowUpTitle(card) : card.title, isTask);
+      label, undefined, card => isTask(card) ? mainFollowUpTitle(card) : card.title);
   }
 
   function nextBrokerFollowUps() {
@@ -460,6 +455,16 @@
   const brokerFilters = new Map([
     ["all", "All brokers"], ["active", "Active"], ["inactive", "Inactive"], ["in_process", "In process"]
   ]);
+  const brokerLayouts = new Map([
+    ["names", "Names only"], ["medium", "Medium cards"], ["full", "Full cards"], ["board", "Board view"]
+  ]);
+  const brokerLayoutKey = "fils.broker-directory.layout";
+  let preferredBrokerLayout = "full";
+  try {
+    const saved = localStorage.getItem(brokerLayoutKey);
+    if (brokerLayouts.has(saved)) preferredBrokerLayout = saved;
+  } catch { /* Keep the in-memory preference when browser storage is unavailable. */ }
+  let focusBrokerLayout = false;
   const brokerStageBadges = {
     wrong: ["Inactive", "hold", "inactive"],
     in_process: ["In process", "clock", "in-process"],
@@ -494,14 +499,33 @@
     return card;
   }
 
+  function compactBrokerCard(broker, followUp) {
+    const card = brokerLink(broker, "compact-broker-card");
+    const meta = el("div", "compact-broker-meta");
+    meta.append(brokerPortfolioBadge(broker), labelIc("compact-broker-date", "calendar",
+      followUp ? "Next follow-up · " + due(followUp) : "No follow-up scheduled"));
+    card.append(el("h2", "broker-name", broker.title), meta);
+    return card;
+  }
+
   function brokerDirectory(params) {
+    const originalParams = params.toString();
     if (params.get("f") === "hold") {
       params.set("f", "in_process");
-      history.replaceState(null, "", location.pathname + location.search + "#brokers?" + params);
     }
     const requested = params.get("f");
     const filter = brokerFilters.has(requested) ? requested : "all";
-    const boardView = params.get("layout") === "board";
+    const requestedLayout = params.get("layout");
+    const layout = brokerLayouts.has(requestedLayout) ? requestedLayout : preferredBrokerLayout;
+    if (layout !== preferredBrokerLayout) {
+      preferredBrokerLayout = layout;
+      try { localStorage.setItem(brokerLayoutKey, layout); } catch { /* The URL still retains the view. */ }
+    }
+    params.set("layout", layout);
+    if (params.toString() !== originalParams) {
+      history.replaceState(null, "", location.pathname + location.search + "#brokers?" + params);
+    }
+    const boardView = layout === "board";
     const brokers = records("broker").sort((a, b) => a.title.localeCompare(b.title));
     const groups = new Map();
     for (const [key] of brokerFilters) {
@@ -512,20 +536,37 @@
 
     const toolbar = el("div", "directory-toolbar");
     const tabs = el("nav", "filterbar broker-filter-tabs");
-    tabs.setAttribute("aria-label", "Broker views");
+    tabs.setAttribute("aria-label", "Broker status filters");
     for (const [key, name] of brokerFilters) {
       const selected = filter === key;
       const tab = el("a", "tab-btn" + (selected ? " selected" : ""));
-      tab.href = "/#brokers?f=" + key;
-      if (selected && !boardView) tab.setAttribute("aria-current", "page");
+      tab.href = "/#brokers?f=" + key + "&layout=" + layout;
+      if (selected) tab.setAttribute("aria-current", "page");
       tab.append(el("span", "", name), el("span", "directory-count", String(groups.get(key).length)));
       tabs.append(tab);
     }
-    const layoutLink = el("a", "directory-layout-link");
-    layoutLink.href = "/#brokers?f=" + filter + (boardView ? "" : "&layout=board");
-    layoutLink.append(icon(boardView ? "list" : "overview"), el("span", "", boardView ? "Directory view" : "Board view"));
-    toolbar.append(tabs, layoutLink);
+    const viewControl = el("div", "broker-view-control");
+    const viewLabel = el("label", "", "View");
+    const picker = el("select");
+    picker.id = "broker-directory-view";
+    viewLabel.htmlFor = picker.id;
+    for (const [key, label] of brokerLayouts) {
+      const option = el("option", "", label);
+      option.value = key;
+      picker.append(option);
+    }
+    picker.value = layout;
+    picker.addEventListener("change", () => {
+      focusBrokerLayout = true;
+      go("brokers", {f:filter, layout:picker.value});
+    });
+    viewControl.append(viewLabel, picker);
+    toolbar.append(tabs, viewControl);
     content.append(toolbar);
+    if (focusBrokerLayout) {
+      focusBrokerLayout = false;
+      picker.focus({preventScroll:true});
+    }
 
     const list = groups.get(filter);
     const nextDates = nextBrokerFollowUps();
@@ -533,9 +574,17 @@
     if (boardView) {
       content.append(window.DeskBoard.render(list, renderCard, "Broker portfolios"));
     } else if (list.length) {
-      const grid = el("section", "broker-directory-grid");
+      const sectionClass = {names:"broker-name-list", medium:"compact-broker-grid", full:"broker-directory-grid"}[layout];
+      const grid = el("section", sectionClass);
       grid.setAttribute("aria-label", titles[filter]);
-      for (const broker of list) grid.append(renderCard(broker));
+      for (const broker of list) {
+        if (layout === "names") {
+          const link = brokerLink(broker, "broker-name-link broker-name");
+          link.textContent = broker.title;
+          grid.append(link);
+        } else if (layout === "medium") grid.append(compactBrokerCard(broker, nextDates.get(broker.id)));
+        else grid.append(renderCard(broker));
+      }
       content.append(grid);
     } else {
       const empty = {all: "No broker portfolios yet.", active: "No active brokers.", inactive: "No inactive brokers.", in_process: "No brokers are in process."};

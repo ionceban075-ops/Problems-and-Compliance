@@ -12,6 +12,7 @@
     ["done", "Done"]
   ]);
   const pending = new Set();
+  const needsRefresh = new WeakSet();
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -37,6 +38,43 @@
     }
     select.value = stageOf(record);
     return select;
+  }
+
+  async function saveGroupStage(group, stage) {
+    const desk = window.Desk;
+    if (group.tasks.some(task => needsRefresh.has(task))) {
+      await desk.refresh();
+      throw Error("Review the refreshed tasks before moving this group.");
+    }
+    const tasks = group.tasks.map(({id,version}) => ({id,version}));
+    let confirmed = false;
+    let rejection = "";
+    try {
+      const response = await fetch("/api/follow-ups/stage", {
+        method:"PATCH", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({brokerId:group.brokerId,fromStage:group.workStage,workStage:stage,tasks})
+      });
+      const result = await response.json().catch(() => ({}));
+      confirmed = response.ok && result.changed === tasks.length;
+      if (!response.ok && response.status < 500) rejection = result.error || "The group could not be moved.";
+    } catch {
+      // An interrupted response can arrive after the database committed.
+    }
+    try { await desk.refresh(); }
+    catch {
+      for (const task of group.tasks) needsRefresh.add(task);
+      throw Error(confirmed ? "Tasks moved. Reload the workspace to see their new stage."
+        : (rejection || "The move could not be confirmed.") + " Reload the workspace to check the tasks.");
+    }
+    if (rejection) throw Error(rejection);
+    if (!confirmed) {
+      const current = new Map((desk.state?.records || []).map(record => [record.id, record]));
+      const allAtDestination = tasks.every(({id}) => {
+        const task = current.get(id);
+        return task && !task.archivedAt && task.parentId === group.brokerId && stageOf(task) === stage;
+      });
+      if (!allAtDestination) throw Error("The move could not be confirmed. Review the refreshed tasks before trying again.");
+    }
   }
 
   async function saveStage(record, stage) {
@@ -192,7 +230,8 @@
       lane.dataset.stage = key;
       lane.setAttribute("aria-label", name);
       const header = element("div", "work-lane-head");
-      const count = records.filter(record => stageOf(record) === key).length;
+      const count = records.filter(record => stageOf(record) === key)
+        .reduce((total,record) => total + (record.kind === "follow-up-group" ? record.tasks.length : 1), 0);
       const title = element("h3", "work-lane-title", name);
       title.tabIndex = -1;
       header.append(title, element("span", "work-lane-count", String(count)));
@@ -215,6 +254,8 @@
     for (const record of records) {
       const card = element("div", "work-card");
       card.dataset.recordId = record.id;
+      const group = record.kind === "follow-up-group";
+      if (group || (record.kind === "task" && record.parentId)) card.dataset.parentId = group ? record.brokerId : record.parentId;
       card.draggable = canMove(record);
       const body = element("div", "work-card-content");
       const displayTitle = titleOf(record);
@@ -230,9 +271,10 @@
       grip.setAttribute("aria-hidden", "true");
       grip.title = "Drag to another column";
       const move = element("label", "work-card-move");
-      move.append(element("span", "", "Move"));
+      const moveText = group ? "Move all " + record.tasks.length + " tasks" : "Move";
+      move.append(element("span", "", moveText));
       const select = stageSelect(record, stages, "work-stage-select");
-      select.setAttribute("aria-label", "Move " + displayTitle + " to a stage");
+      select.setAttribute("aria-label", (group ? moveText + " for " : "Move ") + displayTitle + " to a stage");
       move.append(select);
       controls.append(grip, move);
       card.append(controls);
@@ -242,26 +284,36 @@
       const record = byId.get(card.dataset.recordId);
       const select = card.querySelector(".work-stage-select");
       select.value = stageOf(record);
-      if (!stages.has(stage) || stage === stageOf(record) || pending.has(record.id)) return;
-      pending.add(record.id);
+      const group = record.kind === "follow-up-group";
+      const ids = group ? [record.id, ...record.tasks.map(task => task.id)] : [record.id];
+      if (!stages.has(stage) || stage === stageOf(record) || ids.some(id => pending.has(id))) return;
+      ids.forEach(id => pending.add(id));
+      let focusStage = stageOf(record);
       card.setAttribute("aria-busy", "true");
       select.disabled = true;
       const desk = window.Desk;
       try {
-        await saveStage(record, stage);
-        desk.notice("Moved " + titleOf(record) + " to " + stages.get(stage) + ".");
+        if (group) await saveGroupStage(record, stage);
+        else await saveStage(record, stage);
+        focusStage = stage;
+        const subject = group ? record.tasks.length + " tasks for " + record.title : titleOf(record);
+        desk.notice("Moved " + subject + " to " + stages.get(stage) + ".");
       } catch (err) {
         desk.notice(err.message || "The stage could not be saved. Try again.");
       } finally {
-        pending.delete(record.id);
+        ids.forEach(id => pending.delete(id));
         card.removeAttribute("aria-busy");
         select.disabled = false;
         select.value = stageOf(record);
         if (restoreFocus && (!document.activeElement || document.activeElement === document.body || card.contains(document.activeElement))) {
           // A refresh recreates the board, and some filters can hide the moved card.
           const currentBoard = Array.from(document.querySelectorAll(".work-board")).find(item => item.getAttribute("aria-label") === label);
-          const sameCard = currentBoard && Array.from(currentBoard.querySelectorAll(".work-card")).find(item => item.dataset.recordId === record.id);
-          const target = sameCard?.querySelector("select") || currentBoard?.querySelector('[data-stage="' + stage + '"] .work-lane-title');
+          const lane = currentBoard?.querySelector('[data-stage="' + focusStage + '"]');
+          const cards = lane ? Array.from(lane.querySelectorAll(".work-card")) : [];
+          const targetCard = cards.find(item => item.dataset.recordId === record.id)
+            || (card.dataset.parentId && cards.find(item => item.dataset.parentId === card.dataset.parentId &&
+              (group || item.querySelector(".broker-followups-card"))));
+          const target = targetCard?.querySelector("select") || lane?.querySelector(".work-lane-title");
           target?.focus({preventScroll: true});
         }
       }
