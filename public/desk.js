@@ -254,7 +254,12 @@
       const board=window.DeskBoard.render(list,r=>{
         const box=brokerLink(r,"broker-card");const rc=el("div","broker-card-top");rc.append(brokerMark(r),badge(r.status,tone(r.status)));
         const title=el("h2","card-title",r.title);const d=el("p","case-excerpt",r.details.split("\n")[0]||"Add the reason and next action in this portfolio.");
-        const bottom=el("div","card-foot");bottom.append(labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",hasProof(r.id)?proofList(r.id).length+" evidence items":needsProof(r)?"Proof needed":"No proof attached"),el("span","text-btn","Open portfolio"));
+        const proofCount=proofList(r.id).length;
+        const proofLabel=hasProof(r.id)
+          ? proofCount+(proofCount===1?" evidence item":" evidence items")
+          : needsProof(r)?"Proof needed":"No proof attached";
+        const bottom=el("div","card-foot");
+        bottom.append(labelIc("proof-meta "+(needsProof(r)?"missing":""),hasProof(r.id)?"clip":"alert",proofLabel),el("span","text-btn","Open portfolio"));
         box.append(rc,title,d,brokerSchedule(r,nextDates.get(r.id)),bottom);
         return box;
       }, "Broker portfolios");
