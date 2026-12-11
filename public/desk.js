@@ -79,6 +79,7 @@
   }
   const byId=id=>state.records.find(r=>r.id===id);
   const records=kind=>state.records.filter(r=>r.kind===kind);
+  const followUps=(trashed=false)=>records("task").filter(r=>Boolean(r.archivedAt)===trashed);
   const proofList=id=>state.evidence.filter(e=>e.recordId===id);
   const hasProof=id=>proofList(id).some(e=>e.type==="link"||e.type==="file");
   const needsProof=r=>r.kind==="broker"&&["On hold","In review"].includes(r.status)&&!hasProof(r.id);
@@ -156,7 +157,7 @@
   }
   function nextBrokerFollowUps() {
     const earliest = new Map();
-    for (const task of records("task")) {
+    for (const task of followUps()) {
       if (!task.parentId || !task.dueDate || !["Open", "In progress"].includes(task.status)) continue;
       const previous = earliest.get(task.parentId);
       if (!previous || task.dueDate < previous.dueDate) earliest.set(task.parentId, task);
@@ -219,7 +220,7 @@
     const hero=el("section","hero");const text=el("div","hero-copy");
     const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/Chicago"}).format(new Date());
     text.append(labelIc("hero-date","calendar",date),el("h1","","Compliance overview"),el("p","","Your filings, broker holds, and next steps in one place."));hero.append(text);content.append(hero);
-    const allTasks=records("task").sort(taskSort);
+    const allTasks=followUps().sort(taskSort);
     const tasks=allTasks.filter(r=>r.status!=="Done");
     const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();const gaps=brokers.filter(needsProof);
     const grid=el("div","metrics");
@@ -267,8 +268,18 @@
     }
     if(view==="tasks"){
       pageTitle("Follow-ups","Calls, email checks, and filing actions for the team.","Add follow-up",()=>newRecord("task"));
-      content.append(filterbar(view,[["all","All follow-ups"],["open","Open"],["high","High priority"],["done","Done"]],f));
-      const tasks=records("task").filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
+      content.append(filterbar(view,[["all","All follow-ups"],["open","Open"],["high","High priority"],["done","Done"],["trash","Trash"]],f));
+      if(f==="trash"){
+        const box=panel("Trashed follow-ups");
+        const removed=followUps(true).sort((a,b)=>b.archivedAt.localeCompare(a.archivedAt)||a.title.localeCompare(b.title));
+        for(const task of removed){
+          const row=button("result-row",task.title,()=>open(task.id),"task");
+          box.append(row);
+        }
+        if(!removed.length)box.append(noRows("Trash is empty."));
+        content.append(box);return;
+      }
+      const tasks=followUps().filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
       content.append(window.DeskBoard.render(tasks, taskRow, "Follow-ups"));return;
     }
     if(view==="compliance"){
@@ -348,7 +359,10 @@
   function searchView(p){
     const q=(p.get("q")||"").trim(); search.value=q;pageTitle("Search results",q?'Results for “'+q+'”':"Enter a word or broker name in the search field.");
     const match=(...values)=>q&&values.some(v=>String(v||"").toLowerCase().includes(q.toLowerCase()));
-    const found=state.records.filter(r=>!(r.kind==="compliance"&&r.archivedAt)&&match(r.title,r.category,r.details,r.status,r.nextAction,r.contact));const evidence=state.evidence.filter(e=>match(e.title,e.details));
+    const found=state.records.filter(r=>!r.archivedAt&&match(r.title,r.category,r.details,r.status,r.nextAction,r.contact));const evidence=state.evidence.filter(e=>{
+      const parent=byId(e.recordId);
+      return !(parent?.kind==="task"&&parent.archivedAt)&&match(e.title,e.details);
+    });
     const box=panel("Matching records");
     if(!found.length)box.append(noRows("No matching records."));
     box.append(window.DeskBoard.render(found,r=>{

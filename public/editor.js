@@ -32,7 +32,7 @@
 
   const desk = () => window.Desk;
   const records = () => desk().state.records || [];
-  const isArchived = record => record.kind === "compliance" && Boolean(record.archivedAt);
+  const isArchived = record => Boolean(record.archivedAt);
   const lookup = id => records().find(item => item.id === id);
   const evidenceFor = id => (desk().state.evidence || []).filter(item => item.recordId === id);
   const n = (tag, cls, text) => {
@@ -183,10 +183,14 @@
     }
     start(kinds[record.kind].name, record.title);
     renderRecordDetails(main, record);
-    const action = isArchived(record)
-      ? button("Restore requirement", () => confirmComplianceArchive([id], false), "primary")
-      : button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit");
-    foot(button("Close", () => modal.close()), action);
+    const actions = [button("Close", () => modal.close())];
+    if (record.kind === "task") {
+      const label = isArchived(record) ? "Restore follow-up" : "Move to trash";
+      actions.push(button(label, () => confirmFollowUpChange(record), "subtle"));
+    }
+    if (!isArchived(record)) actions.push(button("Edit record", () => recordForm(record.kind, record, true), "primary", "edit"));
+    else if (record.kind === "compliance") actions.push(button("Restore requirement", () => confirmComplianceArchive([id], false), "primary"));
+    foot(...actions);
   }
 
   function renderBrokerPage(container, record, nextFollowUp) {
@@ -209,7 +213,7 @@
     const tags = n("div", "ed-tags");
     const statusClass = ["Complete","Done","Active"].includes(record.status) ? " ed-good" : ["On hold","Needs review"].includes(record.status) ? " ed-review" : "";
     tags.append(n("span", "ed-tag" + statusClass, record.status));
-    if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", "Archived"));
+    if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", kind === "task" ? "In trash" : "Archived"));
     if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
     if (record.category) tags.append(n("span", "ed-tag ed-muted-tag", record.category));
@@ -285,7 +289,7 @@
   }
 
   function renderFollowUps(parent, record) {
-    const followups = records().filter(child => child.kind === "task" && child.parentId === record.id);
+    const followups = records().filter(child => child.kind === "task" && !isArchived(child) && child.parentId === record.id);
     const broker = record.kind === "broker";
     const add = !isArchived(record) && button("Add follow-up", () => newRecord("task", {parentId:record.id}), "subtle", "plus");
     const tasks = section(parent, broker ? "Follow-ups" : "Linked follow-ups", add);
@@ -416,7 +420,7 @@
         return;
       }
     } catch (err) {
-      showError(error, err.status === 409 ? "Someone updated this record. Copy any edits you want to keep, then load the current version." : (err.message === "Failed to fetch" ? "Could not reach the workspace. Check your connection and try again." : err.message), err.status === 409 && req.reload ? req.reload : null);
+      showError(error, err.status === 409 ? (req.conflictMessage || "Someone updated this record. Copy any edits you want to keep, then load the current version.") : (err.message === "Failed to fetch" ? "Could not reach the workspace. Check your connection and try again." : err.message), err.status === 409 && req.reload ? req.reload : null);
       return;
     } finally {
       if (generation === ticket) {
@@ -426,6 +430,33 @@
       }
     }
     if (generation === ticket) after(result);
+  }
+
+  function confirmFollowUpChange(record) {
+    const archive = !isArchived(record);
+    const label = archive ? "Move to trash" : "Restore follow-up";
+    start("Follow-up", archive ? "Move this follow-up to trash?" : "Restore this follow-up?", true);
+    const {form, error} = formSetup();
+    form.append(n("strong", "", record.title), n("p", "ed-copy", archive
+      ? "You can restore this follow-up from Trash. Its linked record and evidence stay with it."
+      : "This follow-up will return to your work queue with its previous status."));
+    const submit = addFooter(form, () => openRecord(record.id), label);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      persist(form, error, submit, {
+        path: "/api/follow-ups/archive",
+        method: "POST",
+        options: {headers: {"Content-Type":"application/json"}, body: JSON.stringify({id:record.id, archived:archive, version:record.version})},
+        conflictMessage: "This follow-up changed. Load its current version before continuing.",
+        reload: async () => {
+          try { await desk().refresh(); openRecord(record.id); }
+          catch { showError(error, "Could not load the current version. Try again."); }
+        }
+      }, () => {
+        modal.close();
+        desk().notice(archive ? "Follow-up moved to trash." : "Follow-up restored.");
+      });
+    });
   }
 
   function confirmComplianceArchive(ids, archived) {
@@ -504,7 +535,8 @@
             await desk().refresh();
             const current = lookup(defaults.id);
             if (!current) { modal.close(); desk().notice("This record is no longer available."); return; }
-            recordForm(kind,current,true);
+            if (isArchived(current)) openRecord(current.id);
+            else recordForm(kind,current,true);
           } catch { showError(error, "Could not load the current version. Try again."); }
         }
       }, result => {
