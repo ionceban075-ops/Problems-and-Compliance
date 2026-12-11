@@ -250,7 +250,7 @@
   function dashboard(){
     const hero=el("section","hero");const text=el("div","hero-copy");
     const date=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",year:"numeric",timeZone:"America/Chicago"}).format(new Date());
-    text.append(labelIc("hero-date","calendar",date),el("h1","","Compliance overview"),el("p","","Your filings, broker accounts, and next steps in one place."));hero.append(text);content.append(hero);
+    text.append(labelIc("hero-date","calendar",date),el("h1","","Problem Solver"),el("p","","Your filings, broker accounts, and next steps in one place."));hero.append(text);content.append(hero);
     const allTasks=followUps().sort(taskSort);
     const tasks=allTasks.filter(r=>r.status!=="Done");
     const brokers=records("broker").sort((a,b)=>a.title.localeCompare(b.title));const comps=sortedComp();
