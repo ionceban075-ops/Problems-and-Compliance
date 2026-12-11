@@ -146,8 +146,11 @@
     const broker = parent.title.trim();
     const action = task.title.trim();
     const prefix = action.slice(0, broker.length);
-    if (prefix.toLowerCase() === broker.toLowerCase() && !/^[\p{L}\p{N}]/u.test(action.slice(broker.length))) {
-      return broker + action.slice(broker.length);
+    if (prefix.toLowerCase() === broker.toLowerCase()) {
+      const rest = action.slice(broker.length).trimStart();
+      if (!rest) return broker;
+      const separator = /^(?:[·:|–—]\s*|-\s+)/u;
+      if (separator.test(rest)) return broker + " · " + rest.replace(separator, "");
     }
     return broker + " · " + action;
   }
