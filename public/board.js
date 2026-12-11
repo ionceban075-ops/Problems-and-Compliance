@@ -107,7 +107,7 @@
     };
   }
 
-  function render(records, renderCard, label = "Work stages", onAdd, stages = recordStages) {
+  function render(records, renderCard, label = "Work stages", onAdd, stages = recordStages, titleOf = record => record.title) {
     const board = element("div", "work-board");
     board.setAttribute("role", "group");
     board.setAttribute("aria-label", label);
@@ -149,7 +149,8 @@
       card.dataset.recordId = record.id;
       card.draggable = true;
       const body = element("div", "work-card-content");
-      body.append(renderCard(record));
+      const displayTitle = titleOf(record);
+      body.append(renderCard(record, displayTitle));
       // Drag the account card, even when the pointer starts on its native link.
       body.querySelectorAll("a, img").forEach(child => { child.draggable = false; });
       const controls = element("div", "work-card-controls");
@@ -159,7 +160,7 @@
       const move = element("label", "work-card-move");
       move.append(element("span", "", "Move"));
       const select = element("select", "work-stage-select");
-      select.setAttribute("aria-label", "Move " + record.title + " to a stage");
+      select.setAttribute("aria-label", "Move " + displayTitle + " to a stage");
       for (const [key, name] of stages) {
         const opt = element("option", "", name);
         opt.value = key;
@@ -195,7 +196,7 @@
         // Keep the confirmed update visible even if the subsequent workspace refresh fails.
         Object.assign(record, result.record);
         await desk.refresh();
-        desk.notice("Moved " + record.title + " to " + stages.get(stage) + ".");
+        desk.notice("Moved " + titleOf(record) + " to " + stages.get(stage) + ".");
       } catch (err) {
         desk.notice(err.message || "The stage could not be saved. Try again.");
       } finally {
@@ -270,8 +271,8 @@
     return board;
   }
 
-  function renderFollowUps(records, renderCard, label, onAdd) {
-    return render(records, renderCard, label, onAdd, followUpStages);
+  function renderFollowUps(records, renderCard, label, onAdd, titleOf) {
+    return render(records, renderCard, label, onAdd, followUpStages, titleOf);
   }
 
   function statusLabel(kind, status) {

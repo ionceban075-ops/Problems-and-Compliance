@@ -139,19 +139,39 @@
     const box=el("section","panel");const head=el("div","panel-head");head.append(el("h2","",title));if(action)head.append(button("text-btn",action,handler));box.append(head);return box;
   }
   function noRows(message){return el("p","empty",message);}
-  function taskRow(r) {
+  function mainFollowUpTitle(task) {
+    const parent = byId(task.parentId);
+    if (parent?.kind !== "broker") return "No brokerage linked · " + task.title;
+
+    const broker = parent.title.trim();
+    const action = task.title.trim();
+    const prefix = action.slice(0, broker.length);
+    if (prefix.toLowerCase() === broker.toLowerCase() && !/^[\p{L}\p{N}]/u.test(action.slice(broker.length))) {
+      return broker + action.slice(broker.length);
+    }
+    return broker + " · " + action;
+  }
+
+  function taskRow(r, displayTitle) {
     const wrap=el("div","task-row");
-    const done=r.status==="Done";const check=actionIcon("check-task"+(done?" checked":""),done?"Reopen "+r.title:"Complete "+r.title,async()=>{
+    const done=r.status==="Done";const check=actionIcon("check-task"+(done?" checked":""),(done?"Reopen ":"Complete ")+displayTitle,async()=>{
       check.disabled=true;
       try{const res=await fetch("/api/records/"+encodeURIComponent(r.id),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({...r,status:done?"Open":"Done"})});
         if(!res.ok){const msg=await res.json();if(res.status===409)await refresh();throw Error(msg.error||"Could not update the follow-up.");}await refresh();note(done?"Follow-up reopened.":"Follow-up completed.");}
       catch(e){note(e.message);check.disabled=false;}
     },"check");check.setAttribute("aria-pressed",String(done));
     const body=el("button","task-body");body.onclick=()=>open(r.id);
-    const title=el("strong","",r.title);const meta=el("span","meta");
-    const parent=byId(r.parentId);meta.append(el("span","",parent?.title||r.category||"General follow-up"));
-    if(r.dueDate)meta.append(el("span","dotsep","·"),el("span",r.dueDate<todayInFL()&&!done?"late":"","Due "+due(r)));
-    body.append(title,meta);wrap.append(check,body);
+    const title=el("strong","",displayTitle);const meta=el("span","meta");
+    const parent=byId(r.parentId);
+    const context=parent?.kind==="compliance" ? parent.title : r.category;
+    if(context)meta.append(el("span","",context));
+    if(r.dueDate){
+      if(context)meta.append(el("span","dotsep","·"));
+      meta.append(el("span",r.dueDate<todayInFL()&&!done?"late":"","Due "+due(r)));
+    }
+    body.append(title);
+    if(context||r.dueDate)body.append(meta);
+    wrap.append(check,body);
     if(!done&&isUrgent(r))wrap.append(badge("High","priority-high"));else if(done)wrap.append(badge("Done","green"));
     return wrap;
   }
@@ -230,7 +250,7 @@
       statsCard("Missing proof",gaps.length,gaps.length===1?"Broker needs evidence":"Brokers need evidence","files","gold",()=>go("brokers",{f:"missing"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
-    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Overview follow-ups"));
+    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Overview follow-ups", undefined, mainFollowUpTitle));
     content.append(taskPanel);
     const split=el("div","split");
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
@@ -273,14 +293,14 @@
         const box=panel("Trashed follow-ups");
         const removed=followUps(true).sort((a,b)=>b.archivedAt.localeCompare(a.archivedAt)||a.title.localeCompare(b.title));
         for(const task of removed){
-          const row=button("result-row",task.title,()=>open(task.id),"task");
+          const row=button("result-row",mainFollowUpTitle(task),()=>open(task.id),"task");
           box.append(row);
         }
         if(!removed.length)box.append(noRows("Trash is empty."));
         content.append(box);return;
       }
       const tasks=followUps().filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
-      content.append(window.DeskBoard.renderFollowUps(tasks, taskRow, "Follow-ups"));return;
+      content.append(window.DeskBoard.renderFollowUps(tasks, taskRow, "Follow-ups", undefined, mainFollowUpTitle));return;
     }
     if(view==="compliance"){
       pageTitle("Compliance register","Carrier and brokerage requirements, filing evidence, and due dates.","Add requirement",()=>newRecord("compliance"));
