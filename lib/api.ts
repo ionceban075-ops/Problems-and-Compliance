@@ -31,6 +31,7 @@ interface WorkspaceRecord {
   updatedAt: string;
   version: number;
   archivedAt?: string | null;
+  waitingSince?: string | null;
   workStage?: WorkStage;
 }
 
@@ -49,7 +50,7 @@ const evidenceFields = ["id", "recordId", "title", "type", "url", "details", "cr
 const mutableFields = recordFields.filter(key => !["id", "kind", "updatedAt", "version"].includes(key));
 const recordColumns = recordFields.join(", ");
 // Existing records follow their account or action status until moved on the board.
-const readRecordColumns = recordColumns + `, archivedAt, COALESCE(workStage, CASE
+const readRecordColumns = recordColumns + `, archivedAt, waitingSince, COALESCE(workStage, CASE
   WHEN kind = 'broker' AND status = 'Closed' THEN 'wrong'
   WHEN status IN ('In review', 'In progress') THEN 'in_process'
   WHEN status IN ('Active', 'Closed', 'Complete', 'Not applicable', 'Done') THEN 'done'
@@ -186,6 +187,27 @@ async function setWorkStage(request: Request, db: D1Database, id: string) {
   const latest = await fetchRecord(db, id);
   if (!latest.archivedAt && latest.workStage === stage) return json({ record: latest });
   throw new InputError("This record changed. Reload it before moving it.", 409);
+}
+
+async function setBrokerCallHold(request: Request, db: D1Database, id: string) {
+  const { waiting, version } = await readJson(request);
+  if (typeof waiting !== "boolean") throw new InputError("Choose whether the broker is waiting.");
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    throw new InputError("Reload the broker to get its latest version.", 409);
+  }
+  const now = new Date().toISOString();
+  const oldState = waiting ? "IS NULL" : "IS NOT NULL";
+  const saved = await db.prepare(
+    `UPDATE records SET waitingSince = ?, updatedAt = ?, version = version + 1
+     WHERE id = ? AND kind = 'broker' AND archivedAt IS NULL AND version = ? AND waitingSince ${oldState}
+     RETURNING ${readRecordColumns}`
+  ).bind(waiting ? now : null, now, id, version).first<WorkspaceRecord>();
+  if (saved) return json({ record: saved });
+  const current = await fetchRecord(db, id);
+  if (current.kind !== "broker") throw new InputError("Select a broker profile.");
+  if (current.archivedAt) throw new InputError("Restore the broker before changing its call hold.", 409);
+  if (Boolean(current.waitingSince) === waiting) return json({ record: current });
+  throw new InputError("This broker changed. Reload it before updating its call hold.", 409);
 }
 
 async function setComplianceArchive(request: Request, db: D1Database) {
@@ -328,6 +350,8 @@ export async function handleApi(request: Request, env: WorkspaceEnv): Promise<Re
     if (path === "/api/follow-ups/archive" && request.method === "POST") return await setFollowUpArchive(request, env.DB);
     const stage = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/stage$/.exec(path);
     if (stage && request.method === "PATCH") return await setWorkStage(request, env.DB, stage[1]);
+    const callHold = /^\/api\/records\/([A-Za-z0-9_-]{1,128})\/call-hold$/.exec(path);
+    if (callHold && request.method === "PATCH") return await setBrokerCallHold(request, env.DB, callHold[1]);
     if (path === "/api/records" && request.method === "POST") return await saveRecord(request, env.DB);
     const record = /^\/api\/records\/([A-Za-z0-9_-]{1,128})$/.exec(path);
     if (record && request.method === "PUT") return await saveRecord(request, env.DB, record[1]);
