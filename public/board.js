@@ -175,14 +175,14 @@
     };
   }
 
-  function render(records, renderCard, label = "Work stages", onAdd, stages = recordStages, titleOf = record => record.title) {
+  function render(records, renderCard, label = "Work stages", onAdd, stages = recordStages, titleOf = record => record.title, canMove = () => true) {
     const board = element("div", "work-board");
     board.setAttribute("role", "group");
     board.setAttribute("aria-label", label);
     const openComposer = onAdd ? quickAdd(board, label, onAdd, stages) : null;
     const grid = element("div", "work-board-grid");
     board.append(grid);
-    const byId = new Map(records.map(record => [record.id, record]));
+    const byId = new Map();
     const lanes = new Map();
     let draggedCard = null;
     let suppressClick = "";
@@ -215,12 +215,16 @@
     for (const record of records) {
       const card = element("div", "work-card");
       card.dataset.recordId = record.id;
-      card.draggable = true;
+      card.draggable = canMove(record);
       const body = element("div", "work-card-content");
       const displayTitle = titleOf(record);
       body.append(renderCard(record, displayTitle));
       // Drag the account card, even when the pointer starts on its native link.
       body.querySelectorAll("a, img").forEach(child => { child.draggable = false; });
+      card.append(body);
+      lanes.get(stageOf(record)).append(card);
+      if (!card.draggable) continue;
+      byId.set(record.id, record);
       const controls = element("div", "work-card-controls");
       const grip = element("span", "work-card-grip");
       grip.setAttribute("aria-hidden", "true");
@@ -231,8 +235,7 @@
       select.setAttribute("aria-label", "Move " + displayTitle + " to a stage");
       move.append(select);
       controls.append(grip, move);
-      card.append(body, controls);
-      lanes.get(stageOf(record)).append(card);
+      card.append(controls);
     }
 
     async function moveRecord(card, stage, restoreFocus) {
@@ -273,7 +276,7 @@
     }
     board.addEventListener("dragstart", event => {
       const card = event.target.closest(".work-card");
-      if (!card || pending.has(card.dataset.recordId) || event.target.closest("select")) {
+      if (!card || !card.draggable || pending.has(card.dataset.recordId) || event.target.closest("select")) {
         event.preventDefault();
         return;
       }
@@ -321,8 +324,8 @@
     return board;
   }
 
-  function renderFollowUps(records, renderCard, label, onAdd, titleOf) {
-    return render(records, renderCard, label, onAdd, followUpStages, titleOf);
+  function renderFollowUps(records, renderCard, label, onAdd, titleOf, canMove) {
+    return render(records, renderCard, label, onAdd, followUpStages, titleOf, canMove);
   }
 
   function statusLabel(kind, status) {

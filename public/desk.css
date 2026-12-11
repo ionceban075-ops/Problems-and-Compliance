@@ -120,3 +120,20 @@ h2{font-size:19px;line-height:1.2;letter-spacing:-.6px;margin:0}.text-btn{color:
 .case-bulk {justify-self:start;}
 .work-card-content .case-row {padding:12px;flex-direction:column;align-items:flex-start;}
 @media(max-width:740px){.case-row {align-items:flex-start;flex-direction:column;gap:8px;}.case-row-summary {justify-content:flex-start;}}
+
+.broker-followups-card {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:6px 12px;text-align:left;width:100%;padding:15px 16px;border-radius:8px;background:#fff;color:var(--ink);cursor:pointer;}
+.broker-followups-card:hover {background:#f8faff;}
+.broker-followups-card:focus-visible {outline-offset:-3px;}
+.broker-followups-name {align-self:center;font-size:1rem;overflow-wrap:anywhere;}
+.broker-followups-action,.broker-followups-date {grid-column:1/-1;}
+.broker-followups-action {font-size:.94rem;line-height:1.35;color:#42536c;overflow-wrap:anywhere;}
+.broker-followups-date {font-size:.84rem;color:#526479;}
+.followup-count {display:inline-grid;place-items:center;justify-self:end;min-width:1.7rem;height:1.7rem;padding:0 .4rem;border-radius:999px;background:#e9edf1;color:#465366;font-size:.88rem;font-weight:700;font-variant-numeric:tabular-nums;}
+.followup-count.outstanding {background:#b3263a;color:#fff;}
+@media(prefers-reduced-motion:no-preference) {
+  .followup-count.outstanding {animation:followup-count-pulse 3.2s ease-in-out infinite;}
+  @keyframes followup-count-pulse {
+    0%,100% {transform:scale(1);box-shadow:0 0 0 0 rgb(179 38 58 / 0);}
+    50% {transform:scale(1.07);box-shadow:0 0 0 4px rgb(179 38 58 / .13);}
+  }
+}

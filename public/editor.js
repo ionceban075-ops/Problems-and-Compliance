@@ -31,6 +31,8 @@
   let sequence = 0;
   let generation = 0;
   let evidencePreviewUrl;
+  let followUpBrokerId = "";
+  let followUpBoardBody;
 
   function clearEvidencePreview() {
     if (!evidencePreviewUrl) return;
@@ -183,24 +185,46 @@
     modal.setAttribute("aria-labelledby", "desk-editor-title");
     document.body.append(modal);
     modal.addEventListener("cancel", event => {
-      if (locked) event.preventDefault();
+      if (locked || (followUpBrokerId && !followUpBoardBody)) {
+        event.preventDefault();
+        if (!locked) closeEditor();
+      }
     });
     modal.addEventListener("close", () => {
-      if (!modal.open) clearEvidencePreview();
+      if (modal.open) return;
+      clearEvidencePreview();
+      const brokerId = followUpBrokerId;
+      const openerId = previousFocus?.closest?.(".work-card")?.dataset.recordId;
+      followUpBrokerId = "";
+      followUpBoardBody = null;
       document.documentElement.classList.remove("ed-open");
       if (previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
       else {
-        const button = document.querySelector("main button, main a[href], nav button, nav a[href]");
+        const sameCard = brokerId && openerId && document.querySelector('.work-card[data-record-id="' + CSS.escape(openerId) + '"] .broker-followups-card');
+        const remaining = brokerId && linkedFollowUps(brokerId).find(task => document.querySelector('.work-card[data-record-id="' + CSS.escape(task.id) + '"] .task-body'));
+        const task = remaining && document.querySelector('.work-card[data-record-id="' + CSS.escape(remaining.id) + '"] .task-body');
+        const button = sameCard || task || document.querySelector("main button, main a[href], nav button, nav a[href]");
         button?.focus({preventScroll:true});
       }
       previousFocus = null;
     });
   }
 
+  function closeEditor() {
+    if (locked) return;
+    if (followUpBrokerId && !followUpBoardBody) openBrokerFollowUps(followUpBrokerId);
+    else modal.close();
+  }
+
   function start(type, title, small = false) {
     makeDialog();
     clearEvidencePreview();
-    if (!modal.open) previousFocus = document.activeElement;
+    if (!modal.open) {
+      previousFocus = document.activeElement;
+      followUpBrokerId = "";
+    }
+    followUpBoardBody = null;
+    modal.classList.remove("ed-broker-follow-ups");
     generation++;
     locked = false;
     modal.classList.toggle("ed-small", small);
@@ -213,7 +237,7 @@
     h.id = "desk-editor-title";
     h.tabIndex = -1;
     titleBlock.append(h);
-    const close = button("", () => { if (!locked) modal.close(); }, "close", "x");
+    const close = button("", closeEditor, "close", "x");
     close.setAttribute("aria-label", "Close dialog");
     header.append(titleBlock, close);
     main = n("div", "ed-body");
@@ -264,6 +288,7 @@
   function openRecord(id) {
     const record = lookup(id);
     if (!record || !kinds[record.kind]) { desk().notice("This record could not be found."); return; }
+    if (record.kind !== "task" || record.parentId !== followUpBrokerId) followUpBrokerId = "";
     if (record.kind === "broker") {
       if (modal?.open) modal.close();
       desk().openBrokerPage(id);
@@ -271,7 +296,7 @@
     }
     start(kinds[record.kind].name, record.title);
     renderRecordDetails(main, record);
-    const actions = [button("Close", () => modal.close())];
+    const actions = [button("Close", closeEditor)];
     if (record.kind === "task") {
       const label = isArchived(record) ? "Restore follow-up" : "Move to trash";
       actions.push(button(label, () => confirmFollowUpChange(record), "subtle"));
@@ -452,8 +477,42 @@
     if (kind === "compliance") renderFollowUps(main, record);
   }
 
+  function linkedFollowUps(parentId) {
+    return records().filter(child => child.kind === "task" && !isArchived(child) && child.parentId === parentId);
+  }
+
+  function openBrokerFollowUps(brokerId) {
+    const broker = lookup(brokerId);
+    if (!broker || broker.kind !== "broker") {
+      if (followUpBrokerId && modal?.open) modal.close();
+      desk().notice("This broker could not be found.");
+      return;
+    }
+    start("Broker follow-ups", broker.title);
+    followUpBrokerId = brokerId;
+    followUpBoardBody = main;
+    modal.classList.add("ed-broker-follow-ups");
+    const actions = [button("Close", closeEditor)];
+    if (!isArchived(broker)) {
+      actions.push(button("Add follow-up", () => newRecord("task", {parentId:brokerId}), "primary", "plus"));
+    }
+    foot(...actions);
+    refreshBrokerFollowUps();
+  }
+
+  function refreshBrokerFollowUps() {
+    if (!modal?.open || !followUpBoardBody) return;
+    const broker = lookup(followUpBrokerId);
+    if (!broker) { modal.close(); return; }
+    modal.querySelector("h2").textContent = broker.title;
+    const tasks = linkedFollowUps(broker.id).sort((a,b) =>
+      (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.title.localeCompare(b.title));
+    const board = window.DeskBoard.renderFollowUps(tasks, desk().groupTaskRow, broker.title + " follow-ups");
+    followUpBoardBody.replaceChildren(board);
+  }
+
   function renderFollowUps(parent, record) {
-    const followups = records().filter(child => child.kind === "task" && !isArchived(child) && child.parentId === record.id);
+    const followups = linkedFollowUps(record.id);
     const broker = record.kind === "broker";
     const add = !isArchived(record) && button("Add follow-up", () => newRecord("task", {parentId:record.id}), "subtle", "plus");
     const tasks = section(parent, broker ? "Follow-ups" : "Linked follow-ups", add);
@@ -635,7 +694,8 @@
           catch { showError(error, "Could not load the current version. Try again."); }
         }
       }, () => {
-        modal.close();
+        if (followUpBrokerId) openBrokerFollowUps(followUpBrokerId);
+        else modal.close();
         desk().notice(archive ? "Follow-up moved to trash." : "Follow-up restored.");
       });
     });
@@ -754,7 +814,12 @@
     field(group, "Reference URL", "sourceUrl", defaults.sourceUrl, {type:"url",wide:true,placeholder:"https://"});
     ref.append(group);
     form.append(ref);
-    const cancel = () => editing ? openRecord(defaults.id) : defaults.parentId ? openRecord(defaults.parentId) : modal.close();
+    const cancel = () => {
+      if (editing) openRecord(defaults.id);
+      else if (followUpBrokerId && defaults.parentId === followUpBrokerId) openBrokerFollowUps(followUpBrokerId);
+      else if (defaults.parentId) openRecord(defaults.parentId);
+      else modal.close();
+    };
     const submit = addFooter(form, cancel, editing ? "Save changes" : isCase ? "Create case" : "Create record");
     form.addEventListener("submit", event => {
       event.preventDefault();
@@ -954,5 +1019,5 @@
     if (openPicker) file.click();
   }
 
-  window.DeskEditor = {openRecord, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive, evidenceFileLink};
+  window.DeskEditor = {openRecord, openBrokerFollowUps, refreshBrokerFollowUps, renderBrokerPage, newRecord, newEvidence, newMenu, confirmComplianceArchive, evidenceFileLink};
 })();

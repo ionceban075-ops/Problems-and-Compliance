@@ -26,6 +26,7 @@ dialog.desk-editor {
 }
 .desk-editor::backdrop {background: rgb(17 29 47 / 46%);}
 .desk-editor.ed-small {width: min(490px, calc(100vw - 2rem));}
+dialog.ed-broker-follow-ups {width:min(1100px,calc(100vw - 2rem));}
 .desk-editor [hidden] {display: none !important;}
 .desk-editor *, .desk-editor *::before, .desk-editor *::after {box-sizing: border-box;}
 .desk-editor :where(h2,h3,p,dl,dd,fieldset,legend) {margin: 0;}

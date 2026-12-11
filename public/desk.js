@@ -31,7 +31,7 @@
   function labelIc(cls,name,label) {const s=el("span",cls);s.append(icon(name),el("span","",label));return s;}
   function boxIcon(name, color) {const s=el("span","icon-box "+color);s.append(icon(name));return s;}
   function note(msg) {toast.textContent=msg;toast.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.hidden=true,4200);}
-  window.Desk={state,refresh,notice:note,openBrokerPage};
+  window.Desk={state,refresh,notice:note,openBrokerPage,groupTaskRow: (record, title) => taskRow(record, title, true)};
   async function refresh() {
     const seq=++requestSequence;
     try {
@@ -40,6 +40,7 @@
       const data=await response.json();
       if(seq!==requestSequence)return;
       state.records=data.records;state.evidence=data.evidence; loaded=true;loadError="";render();
+      window.DeskEditor.refreshBrokerFollowUps?.();
     } catch(e) {
       if(seq!==requestSequence)return;
       loadError=e.message||"The workspace could not load.";render();
@@ -163,7 +164,7 @@
     return broker + " · " + action;
   }
 
-  function taskRow(r, displayTitle) {
+  function taskRow(r, displayTitle, inGroup = false) {
     const wrap=el("div","task-row");
     const done=r.status==="Done";const check=actionIcon("check-task"+(done?" checked":""),(done?"Reopen ":"Complete ")+displayTitle,async()=>{
       check.disabled=true;
@@ -183,9 +184,62 @@
     body.append(title);
     if(context||r.dueDate)body.append(meta);
     wrap.append(check,body);
-    if(!done&&isUrgent(r))wrap.append(badge("High","priority-high"));else if(done)wrap.append(badge("Done","green"));
+    if (inGroup) {
+      const priority = r.priority || "Normal";
+      wrap.append(badge(priority, priority === "High" ? "priority-high" : "gray"));
+    } else if(!done&&isUrgent(r))wrap.append(badge("High","priority-high"));else if(done)wrap.append(badge("Done","green"));
     return wrap;
   }
+  function brokerFollowUpCard(group) {
+    const card = el("button", "broker-followups-card");
+    card.type = "button";
+    card.setAttribute("aria-haspopup", "dialog");
+    const countText = group.remaining + (group.remaining === 1 ? " task remaining" : " tasks remaining");
+    card.setAttribute("aria-label", group.title + ", " + countText + ". View follow-ups");
+    card.onclick = () => window.DeskEditor.openBrokerFollowUps(group.id);
+    const count = el("span", "followup-count" + (group.remaining ? " outstanding" : ""), String(group.remaining));
+    count.title = countText;
+    card.append(el("strong", "broker-followups-name", group.title), count);
+    const next = group.firstTask;
+    card.append(el("span", "broker-followups-action", next.title));
+    if (next.dueDate) card.append(el("span", "broker-followups-date", "Due " + due(next)));
+    return card;
+  }
+
+  function mainTaskBoard(visibleTasks, label) {
+    const brokers = new Map(records("broker").map(broker => [broker.id, broker]));
+    const groups = new Map();
+    for (const task of followUps()) {
+      const broker = brokers.get(task.parentId);
+      if (!broker) continue;
+      if (!groups.has(broker.id)) {
+        groups.set(broker.id, {kind: "follow-up-group", id: broker.id, title: broker.title,
+          total: 0, remaining: 0, workStage: "done", firstTask: null});
+      }
+      const group = groups.get(broker.id);
+      group.total++;
+      if (task.status !== "Done") group.remaining++;
+    }
+    const cards = [];
+    for (const task of visibleTasks) {
+      const group = groups.get(task.parentId);
+      if (!group || group.total < 2) {
+        cards.push(task);
+        continue;
+      }
+      if (!group.firstTask) {
+        group.firstTask = task;
+        cards.push(group);
+      }
+      const stage = window.DeskBoard.stageOf(task);
+      if (stage === "in_process" || group.workStage === "done") group.workStage = stage;
+    }
+    const isTask = card => card.kind === "task";
+    return window.DeskBoard.renderFollowUps(cards,
+      (card, title) => isTask(card) ? taskRow(card, title) : brokerFollowUpCard(card),
+      label, undefined, card => isTask(card) ? mainFollowUpTitle(card) : card.title, isTask);
+  }
+
   function nextBrokerFollowUps() {
     const earliest = new Map();
     for (const task of followUps()) {
@@ -373,7 +427,7 @@
       statsCard("In process",brokers.filter(broker => matchesBrokerFilter(broker,"in_process")).length,totalCaption,"clock","blue",()=>go("brokers",{f:"in_process"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
-    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Main follow-ups", undefined, mainFollowUpTitle));
+    taskPanel.append(mainTaskBoard(allTasks, "Main follow-ups"));
     content.append(taskPanel);
     const split=el("div","split");
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
@@ -500,7 +554,7 @@
         content.append(box);return;
       }
       const tasks=followUps().filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
-      content.append(window.DeskBoard.renderFollowUps(tasks, taskRow, "Follow-ups", undefined, mainFollowUpTitle));return;
+      content.append(mainTaskBoard(tasks, "Follow-ups"));return;
     }
     if(view==="compliance"){
       complianceRegister(p);
