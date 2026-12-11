@@ -298,7 +298,7 @@
     const broker = kind === "broker";
     const tags = n("div", "ed-tags");
     const statusClass = ["Complete","Done","Active"].includes(record.status) ? " ed-good" : ["On hold","Needs review"].includes(record.status) ? " ed-review" : "";
-    tags.append(n("span", "ed-tag" + statusClass, record.status));
+    tags.append(n("span", "ed-tag" + statusClass, window.DeskBoard.statusLabel(record.kind, record.status)));
     if (isArchived(record)) tags.append(n("span", "ed-tag ed-muted-tag", kind === "task" ? "In trash" : "Archived"));
     if (record.priority === "High") tags.append(n("span", "ed-tag ed-important", "High priority"));
     else if (record.priority === "Low") tags.append(n("span", "ed-tag", "Low priority"));
@@ -393,13 +393,13 @@
       left.append(n("strong", "", child.title));
       if (child.dueDate) left.append(n("small", "", dateLabel(child.dueDate)));
       card.append(left);
-      if (!broker) card.append(n("span", "ed-tag", child.status));
+      if (!broker) card.append(n("span", "ed-tag", window.DeskBoard.statusLabel(child.kind, child.status)));
       card.addEventListener("click", () => openRecord(child.id));
       return card;
     }
     if (broker) {
       tasks.classList.add("broker-work-board");
-      tasks.append(window.DeskBoard.render(followups, taskCard, "Broker follow-ups", async (stage, title) => {
+      tasks.append(window.DeskBoard.renderFollowUps(followups, taskCard, "Broker follow-ups", async (stage, title) => {
         const status = {wrong: "Open", in_process: "In progress", done: "Done"}[stage];
         await saveChange({
           path: "/api/records", method: "POST",
@@ -607,7 +607,8 @@
     const fields = n("div", "ed-fields");
     form.append(fields);
     field(fields, spec.title, "title", defaults.title, {required:true,wide:true,maxLength:240, placeholder:kind === "broker" ? "Broker company name" : kind === "task" ? "e.g. Call the carrier relations team" : "e.g. Confirm annual registration"});
-    field(fields, "Status", "status", defaults.status || spec.status[0], {choices:spec.status});
+    const statusChoices = spec.status.map(status => [status, window.DeskBoard.statusLabel(kind, status)]);
+    field(fields, "Status", "status", defaults.status || spec.status[0], {choices:statusChoices});
     field(fields, "Priority", "priority", defaults.priority || "Normal", {choices:["High","Normal","Low"]});
     field(fields, "Category", "category", defaults.category, {placeholder:kind === "compliance" ? "e.g. Operating authority" : kind === "task" ? "e.g. Phone call" : "e.g. Auto transport"});
     field(fields, kind === "task" ? "Due date" : "Review or due date", "dueDate", defaults.dueDate, {type:"date"});

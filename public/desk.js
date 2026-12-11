@@ -230,7 +230,7 @@
       statsCard("Missing proof",gaps.length,gaps.length===1?"Broker needs evidence":"Brokers need evidence","files","gold",()=>go("brokers",{f:"missing"})));
     content.append(grid);
     const taskPanel=panel("Follow-ups","View all",()=>go("tasks"));
-    taskPanel.append(window.DeskBoard.render(allTasks, taskRow, "Overview follow-ups"));
+    taskPanel.append(window.DeskBoard.renderFollowUps(allTasks, taskRow, "Overview follow-ups"));
     content.append(taskPanel);
     const split=el("div","split");
     const brokerPanel=panel("Broker portfolios","View all",()=>go("brokers"));const list=brokers.slice(0,4);const nextDates=nextBrokerFollowUps();list.forEach(r=>brokerPanel.append(brokerRow(r,nextDates.get(r.id))));if(!list.length)brokerPanel.append(noRows("Add a broker to start a portfolio."));
@@ -280,7 +280,7 @@
         content.append(box);return;
       }
       const tasks=followUps().filter(r=>f==="open"?r.status!=="Done":f==="done"?r.status==="Done":f==="high"?r.status!=="Done"&&isUrgent(r):true).sort(taskSort);
-      content.append(window.DeskBoard.render(tasks, taskRow, "Follow-ups"));return;
+      content.append(window.DeskBoard.renderFollowUps(tasks, taskRow, "Follow-ups"));return;
     }
     if(view==="compliance"){
       pageTitle("Compliance register","Carrier and brokerage requirements, filing evidence, and due dates.","Add requirement",()=>newRecord("compliance"));
@@ -361,7 +361,7 @@
   function searchView(p){
     const q=(p.get("q")||"").trim(); search.value=q;pageTitle("Search results",q?'Results for “'+q+'”':"Enter a word or broker name in the search field.");
     const match=(...values)=>q&&values.some(v=>String(v||"").toLowerCase().includes(q.toLowerCase()));
-    const found=state.records.filter(r=>!r.archivedAt&&match(r.title,r.category,r.details,r.status,r.nextAction,r.contact));const evidence=state.evidence.filter(e=>{
+    const found=state.records.filter(r=>!r.archivedAt&&match(r.title,r.category,r.details,r.status,window.DeskBoard.statusLabel(r.kind,r.status),r.nextAction,r.contact));const evidence=state.evidence.filter(e=>{
       const parent=byId(e.recordId);
       return !(parent?.kind==="task"&&parent.archivedAt)&&match(e.title,e.details);
     });
@@ -370,7 +370,7 @@
     box.append(window.DeskBoard.render(found,r=>{
       const b=r.kind==="broker"?brokerLink(r,"result-row"):el("button","result-row");
       if(r.kind!=="broker")b.onclick=()=>open(r.id);
-      const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",kinds[r.kind]+" · "+r.status));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);return b;
+      const t=el("span","row-info");t.append(el("strong","",r.title),el("span","meta",kinds[r.kind]+" · "+window.DeskBoard.statusLabel(r.kind,r.status)));b.append(boxIcon(({broker:"broker",task:"task",compliance:"compliance"})[r.kind],"blue"),t);return b;
     }, "Search results"));
     content.append(box);
     if(evidence.length){const box=panel("Matching evidence");evidence.forEach(e=>box.append(evidenceRow(e)));content.append(box);}

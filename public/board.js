@@ -1,10 +1,15 @@
 (() => {
   "use strict";
 
-  const stages = new Map([
+  const recordStages = new Map([
     ["wrong", "Inactive"],
     ["in_process", "In process"],
     ["done", "Active"]
+  ]);
+  const followUpStages = new Map([
+    ["wrong", "To do"],
+    ["in_process", "In progress"],
+    ["done", "Done"]
   ]);
   const pending = new Set();
 
@@ -16,13 +21,13 @@
   }
 
   function stageOf(record) {
-    if (stages.has(record.workStage)) return record.workStage;
+    if (recordStages.has(record.workStage)) return record.workStage;
     if (["In review", "In progress"].includes(record.status)) return "in_process";
     if (["Active", "Closed", "Complete", "Not applicable", "Done"].includes(record.status)) return "done";
     return "wrong";
   }
 
-  function quickAdd(board, label, onAdd) {
+  function quickAdd(board, label, onAdd, stages) {
     const form = element("form", "work-quick-add");
     const input = element("input");
     input.type = "text";
@@ -102,11 +107,11 @@
     };
   }
 
-  function render(records, renderCard, label = "Work stages", onAdd) {
+  function render(records, renderCard, label = "Work stages", onAdd, stages = recordStages) {
     const board = element("div", "work-board");
     board.setAttribute("role", "group");
     board.setAttribute("aria-label", label);
-    const openComposer = onAdd ? quickAdd(board, label, onAdd) : null;
+    const openComposer = onAdd ? quickAdd(board, label, onAdd, stages) : null;
     const grid = element("div", "work-board-grid");
     board.append(grid);
     const byId = new Map(records.map(record => [record.id, record]));
@@ -265,5 +270,13 @@
     return board;
   }
 
-  window.DeskBoard = {render, stageOf};
+  function renderFollowUps(records, renderCard, label, onAdd) {
+    return render(records, renderCard, label, onAdd, followUpStages);
+  }
+
+  function statusLabel(kind, status) {
+    return kind === "task" && status === "Open" ? followUpStages.get("wrong") : status;
+  }
+
+  window.DeskBoard = {render, renderFollowUps, stageOf, statusLabel};
 })();
